@@ -13,6 +13,7 @@ DJRizzDMX is a lighting controller that runs a small mobile DJ rig of four fixtu
 - Same show file opens on PC and iPad; the iPad works as a standalone controller or as a wireless remote for the PC.
 - Output over USB DMX on PC and over the network (Art-Net/sACN) on every platform.
 - Ability to add other fixtures in the future.
+- Should (v1): recognise the music and think ahead, using Claude to shape the live lighting design. Recognition either by listening or by monitoring a Spotify playlist on the PC.
 
 **Non-goals for v1**
 
@@ -128,6 +129,7 @@ The app needs seven capabilities: patch, control, program, play back, sync to mu
 | Music sync | Audio beat detection (BPM and beat phase) from mic/line-in | Must |
 | Music sync | Ableton Link and OS2L (VirtualDJ) tempo sync | Should |
 | Auto Show | Live-audio autopilot: detects beat, energy, builds, drops and silence, and picks looks on 8/16/32-bar phrase boundaries. Operator controls: vibe, energy ceiling, colour lock, no-strobe and no-movement toggles, Hold, Next, accent pads. Manual control always overrides | Must |
+| Auto Show | Music recognition and look-ahead with Claude: identify the current and upcoming tracks (by listening, or from a Spotify playlist on the PC) and have Claude choose vibe, palette and energy plan for Auto Show ahead of time. Optional and online-only: if the network or Claude is unavailable, Auto Show carries on from live audio alone | Should |
 | Auto Design | Generate an editable starter bank of about 30 looks from the patch (palette, mover position and movement, par effect, intensity, strobe rule), tagged by energy 1–5 and vibe (Chill, Party, Club, Ceremony) | Must |
 | Ambient / talk mode | Dim and slow the show on silence or speech, for speeches and breaks | Should |
 | Stage preview | 2D stage preview with virtual beams, for programming without the lights | Should |
@@ -137,7 +139,7 @@ The app needs seven capabilities: patch, control, program, play back, sync to mu
 | Remote | iPad as remote for the PC over Wi-Fi | Should |
 | RDM | Discover fixtures and set address/mode remotely | Could |
 | Show files | Save/load/autosave; export/import between PC and iPad | Must |
-| Licensing | No subscription or online licence check needed to perform; works fully offline | Must |
+| Licensing | No subscription or online licence check needed to perform; works fully offline (online features such as music recognition are optional extras) | Must |
 | Later | Per-track scripted shows from analysed audio files; Serato/Engine/rekordbox integrations; LLM "describe the vibe" assistant | Could (v2) |
 
 ## Non-functional requirements and best practices
