@@ -20,7 +20,7 @@ DJRizzDMX is a lighting controller that runs a small mobile DJ rig of four fixtu
 - Generic support for thousands of fixtures (an open fixture-definition format keeps the door open later).
 - Pixel mapping, video, 3D visualiser, timecode-locked theatre shows (a 2D stage preview is in scope).
 - Large multi-universe rigs; v1 supports two universes (1,024 channels), matching the two DMX ports on the ENTTEC ODE Mk3, with a design that allows more.
-- Planned for v2, not v1: per-track scripted shows, DJ-software integrations (Serato, Engine, rekordbox, Pro DJ Link) and an LLM "describe the vibe" assistant.
+- Planned for v2, not v1: per-track scripted shows, DJ-software integrations (Serato, Engine, rekordbox, Pro DJ Link), an LLM "describe the vibe" assistant, and camera feedback with Claude (see the Later rows in Functional requirements).
 
 **Target user and positioning**
 
@@ -140,7 +140,7 @@ The app needs seven capabilities: patch, control, program, play back, sync to mu
 | RDM | Discover fixtures and set address/mode remotely | Could |
 | Show files | Save/load/autosave; export/import between PC and iPad | Must |
 | Licensing | No subscription or online licence check needed to perform; works fully offline (online features such as music recognition are optional extras) | Must |
-| Later | Per-track scripted shows from analysed audio files; Serato/Engine/rekordbox integrations; LLM "describe the vibe" assistant | Could (v2) |
+| Later | Per-track scripted shows from analysed audio files; Serato/Engine/rekordbox integrations; LLM "describe the vibe" assistant; camera feedback with Claude, in this order: (1) setup check, flashing each fixture to confirm its address, wiring and DMX mode; (2) auto-calibration of fixture positions and pan/tilt mapping; (3) live critique and adjustment of looks, e.g. too dark, or beams in the crowd's eyes | Could (v2) |
 
 ## Non-functional requirements and best practices
 
