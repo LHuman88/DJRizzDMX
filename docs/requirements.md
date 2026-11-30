@@ -9,15 +9,22 @@ DJRizzDMX is a lighting controller that runs a small mobile DJ rig of four fixtu
 **Goals**
 
 - Control the four target fixtures with no manual channel math: pick a fixture, pick its mode, set its address, done.
-- Two ways to run a gig: live busking (faders, colour/position pickers, effects, flash buttons) and programmed cues/chases, including music-synced (BPM/tap tempo).
+- Three ways to run a gig: live busking (faders, colour/position pickers, effects, flash buttons), programmed cues/chases synced to music (tap tempo, MIDI clock, audio beat detection), and an Auto Show autopilot that runs the rig from live audio.
 - Same show file opens on PC and iPad; the iPad works as a standalone controller or as a wireless remote for the PC.
 - Output over USB DMX on PC and over the network (Art-Net/sACN) on every platform.
+- Ability to add other fixtures in the future.
+- Should (v1): recognise the music and think ahead, using Claude to shape the live lighting design. Recognition either by listening or by monitoring a Spotify playlist on the PC.
 
 **Non-goals for v1**
 
 - Generic support for thousands of fixtures (an open fixture-definition format keeps the door open later).
-- Pixel mapping, video, 3D visualiser, timecode-locked theatre shows.
-- Multi-universe stadium rigs; v1 targets one universe (512 channels), with a design that allows more.
+- Pixel mapping, video, 3D visualiser, timecode-locked theatre shows (a 2D stage preview is in scope).
+- Large multi-universe rigs; v1 supports two universes (1,024 channels), matching the two DMX ports on the ENTTEC ODE Mk3, with a design that allows more.
+- Planned for v2, not v1: per-track scripted shows, DJ-software integrations (Serato, Engine, rekordbox, Pro DJ Link) and an LLM "describe the vibe" assistant.
+
+**Target user and positioning**
+
+One person designs and runs the lights at a mid-size party, wedding, club night or corporate event, often while also DJing or hosting: 10 to 40 fixtures across one or two universes, under an hour to set up, little or no rehearsal. DJRizzDMX is a fast busking controller with a built-in Auto Show autopilot, pre-profiled for this rig, on Windows and iPad, with no subscription needed to perform. The reasoning is in the [market research](https://claude.ai/artifact/CR1kLheX12DjwuBQZ21p7z).
 
 ## Hosted platforms
 
@@ -39,7 +46,7 @@ Windows is the primary platform and the only one that should drive a USB DMX don
 
 ## Target fixtures
 
-Three ADJ moving heads plus one battery LED par; one of each in their largest mode uses 77 of 512 channels, so a single universe covers a typical mobile rig. Recommended default: the largest mode on the movers (smooth 16-bit pan/tilt) and the 8-channel mode on the Hex-4 pars.
+Three ADJ moving heads plus one battery LED par; one of each in their largest mode uses 77 of 512 channels, so a single universe covers a typical mobile rig; a second universe is available to split fixtures by cable run or wireless link. Recommended default: the largest mode on the movers (smooth 16-bit pan/tilt) and the 8-channel mode on the Hex-4 pars.
 
 | Fixture | Type | DMX modes (channels) | 16-bit channels | Connectors | RDM | Built-in wireless | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -64,23 +71,26 @@ Three ADJ moving heads plus one battery LED par; one of each in their largest mo
 
 ## Hardware
 
-Recommended rig: one Art-Net/sACN node with 2 DMX ports on a small dedicated router, so both PC and iPad drive the same lights the same way, plus a Pro-protocol USB interface as a cable-only backup for the PC. Wireless is optional and needs two separate transmitters, one per brand.
+Chosen interface: the ENTTEC ODE Mk3 (ordered), a 2-universe Art-Net/sACN node with two 5-pin DMX ports, on a small dedicated router, so the PC and iPad drive the lights the same way. A Pro-protocol USB interface stays an optional cable-only backup for the PC. Wireless is optional and needs two separate transmitters, one per brand.
 
-| Item | Purpose | Requirement | Example products (not yet chosen) |
+| Item | Purpose | Requirement | Product |
 | --- | --- | --- | --- |
-| USB DMX interface | PC to wired DMX | Enttec "DMX USB Pro" widget protocol, opto-isolated, 1 universe; RDM capable is a bonus | Enttec DMX USB Pro, DMXking ultraDMX Micro |
-| Art-Net/sACN node | PC or iPad to wired DMX over the network | Art-Net 4 and sACN in, 1–2 DMX outs, PoE or USB-powered, static IP | DMXking eDMX1 Pro / eDMX2 Pro, Enttec ODE Mk3 |
-| Show router | Private network for PC, iPad, node | Dedicated 5 GHz Wi-Fi, no internet needed, DHCP reservations | Any travel router |
-| ADJ WiFLY transmitter | Wireless DMX to Focus Hybrid, Hydro Spot 1 (and X12 if fitted) | Fed by wired DMX from the node/USB interface; WiFLY channel set to match the fixtures (00–14) | ADJ WiFLY EXR transceiver |
-| CHAUVET D-Fi transmitter | Wireless DMX to Freedom Par Hex-4 | Fed by wired DMX; D-Fi channel matched on the pars | CHAUVET DJ D-Fi Hub |
-| Cabling | Wired runs | 110-ohm DMX cable, 120-ohm terminator, 3-to-5-pin adapters (Hex-4 is 3-pin, ADJ movers are 5-pin) | |
+| Art-Net/sACN node (primary) | PC or iPad to wired DMX over the network, 2 universes | Two 5-pin XLR ports, each set to DMX out, DMX out with RDM, or DMX in; Art-Net 1–4, sACN, ESP; PoE (802.3af) or 12–24 V DC; 40 fps default, 44 max; web config, DHCP with fallback to 192.168.0.10 | [ENTTEC ODE Mk3](https://www.enttec.com/product/din/ode-mk3-dmx-ethernet-converter) (chosen, ordered) |
+| USB DMX interface (optional backup) | PC to wired DMX without a network | Enttec "DMX USB Pro" widget protocol, opto-isolated, 1 universe; RDM capable is a bonus | Enttec DMX USB Pro, DMXking ultraDMX Micro |
+| Show router | Private network for PC, iPad, node | Dedicated 5 GHz Wi-Fi, no internet needed, DHCP reservations or a static IP for the ODE Mk3; PoE switch or the ODE's DC supply | Any travel router |
+| ADJ WiFLY transmitter | Wireless DMX to Focus Hybrid, Hydro Spot 1 (and X12 if fitted) | Fed by wired DMX from an ODE Mk3 port; WiFLY channel set to match the fixtures (00–14) | ADJ WiFLY EXR transceiver |
+| CHAUVET D-Fi transmitter | Wireless DMX to Freedom Par Hex-4 | Fed by wired DMX from an ODE Mk3 port; D-Fi channel matched on the pars | CHAUVET DJ D-Fi Hub |
+| Cabling | Wired runs | 110-ohm DMX cable, 120-ohm terminator per chain; ODE Mk3 and ADJ movers are 5-pin, the Hex-4 is 3-pin, so its chain needs a 5-to-3-pin adapter | |
 | Optional | Hands-on control | USB/BLE MIDI controller with faders and pads | Akai APC mini, Novation Launch Control |
 
 **Hardware requirements for the software**
 
-- Auto-detect supported USB interfaces on Windows/macOS and list them by serial number.
-- Discover Art-Net nodes (ArtPoll) and sACN sources; let the user pin a node's IP.
-- Map logical universes to outputs, with the option to send the same universe to more than one output (e.g. USB and Art-Net at once, for a backup path).
+- Discover Art-Net nodes (ArtPoll) and sACN sources, show each node's name and IP, and let the user pin a node's IP. The ODE Mk3 is the default target.
+- Two universes in v1: map universe 1 and 2 to ODE Mk3 ports 1 and 2 by default, with unicast Art-Net or sACN to the node's IP. Typical use: one universe per cable run or per wireless brand (WiFLY on one port, D-Fi on the other).
+- Map logical universes to outputs, with the option to send the same universe to more than one output (e.g. Art-Net and USB at once, for a backup path).
+- Keep one sender per universe (the PC, or the iPad when standalone). The ODE Mk3 merges at most two sources per universe, so merging stays off by default.
+- The ODE Mk3 documents no blackout-or-hold setting for a lost network stream, so test how the fixtures behave when the PC or Wi-Fi drops.
+- Auto-detect supported USB interfaces on Windows/macOS and list them by serial number (backup path only).
 - Treat wireless links as plain DMX ports: the app's job is to set the right universe and addresses; WiFLY/D-Fi pairing happens on the hardware.
 
 ## Protocols
@@ -94,31 +104,43 @@ DMX512 is the wire to the fixtures; Art-Net and sACN carry that same DMX data ov
 | sACN (ANSI E1.31) | DMX over UDP port 5568, multicast or unicast | Must (v1) | Universes 1–63999; priority field (default 100); unicast on iPad unless the multicast entitlement is granted; stream-terminated packets on shutdown |
 | RDM (ANSI E1.20) | Two-way: discover fixtures, set address/mode remotely | Should (v2) | Only over USB interfaces that support RDM, or RDMnet/Art-RDM nodes; check per fixture whether RDM is implemented before relying on it |
 | MIDI (USB, BLE, network) | Hardware faders/pads and DJ software | Should (v1) | MIDI-learn mapping to any fader/button; MIDI clock in for BPM sync |
+| Audio in (mic / line-in) | Beat and energy analysis for tempo and Auto Show | Must (v1) | BPM and beat phase, energy, low/mid/high bands, silence detection; works with any DJ setup |
+| Ableton Link | Network tempo and phase sync | Should (v1) | Join a Link session for BPM and beat phase |
+| OS2L | Beat and BPM messages from VirtualDJ | Should (v1) | Receive beat/BPM over the local network |
 | OSC (UDP) | Remote control from TouchOSC, other apps | Could (v2) | Documented address space, e.g. /cue/go, /master/level |
-| Ableton Link / audio in | Tempo sync | Could (v2) | Beat detection from the mic/line in as a fallback to tap tempo |
 | ADJ WiFLY / CHAUVET D-Fi | Proprietary 2.4 GHz wireless DMX | Via hardware only | Not something the software speaks: the app outputs DMX to a wired transmitter, which broadcasts. WiFLY and D-Fi are not compatible with each other |
 
 ## Functional requirements
 
-The app needs six capabilities: patch, control, program, play back, sync to music, and stay safe. Priorities use MoSCoW (Must / Should / Could) for v1.
+The app needs seven capabilities: patch, control, program, play back, sync to music, run itself (Auto Show), and stay safe. Priorities use MoSCoW (Must / Should / Could) for v1.
 
 | Area | Requirement | Priority |
 | --- | --- | --- |
-| Patch | Add a fixture from the built-in library, choose its DMX mode, set universe + start address; warn on overlapping addresses | Must |
+| Patch | Add a fixture from the built-in library, choose its DMX mode, set universe (1 or 2) + start address; warn on overlapping addresses. Two universes in v1, each mapped to its own output port (e.g. ODE Mk3 ports 1 and 2), with a DMX monitor per universe | Must |
 | Patch | Fixture groups (e.g. "Movers", "Uplights") and a visual stage layout for selecting fixtures | Must |
 | Patch | Invert/swap pan and tilt per fixture; pan/tilt soft limits so beams stay off the audience | Must |
 | Live control | Programmer with attribute pickers: intensity, colour (RGB picker mapped to each fixture's emitters or colour wheel), position (XY pad), gobo, prism, focus, zoom, strobe | Must |
 | Live control | Grand master, blackout, flash/solo buttons, per-group masters | Must |
+| Live control | Busking page: group masters, colour palette and position preset buttons, effect buttons, blinder, strobe and blackout on one screen | Must |
 | Effects | Built-in effect engine: dimmer chase, colour chase, pan/tilt shapes (circle, figure-8, sweep) with speed, size, phase spread across a group | Must |
 | Programming | Record scenes/presets (position, colour, gobo palettes) and cues; cue lists with fade/delay times; chases | Must |
 | Playback | Playback buttons/faders that run cue lists and chases, with HTP for intensity and LTP for everything else | Must |
 | Music sync | Tap tempo and BPM-locked chases/effects; MIDI clock input | Must |
-| Music sync | Audio beat detection from mic/line-in; Ableton Link | Could |
+| Music sync | Audio beat detection (BPM and beat phase) from mic/line-in | Must |
+| Music sync | Ableton Link and OS2L (VirtualDJ) tempo sync | Should |
+| Auto Show | Live-audio autopilot: detects beat, energy, builds, drops and silence, and picks looks on 8/16/32-bar phrase boundaries. Operator controls: vibe, energy ceiling, colour lock, no-strobe and no-movement toggles, Hold, Next, accent pads. Manual control always overrides | Must |
+| Auto Show | Music recognition and look-ahead with Claude: identify the current and upcoming tracks (by listening, or from a Spotify playlist on the PC) and have Claude choose vibe, palette and energy plan for Auto Show ahead of time. Optional and online-only: if the network or Claude is unavailable, Auto Show carries on from live audio alone | Should |
+| Auto Design | Generate an editable starter bank of about 30 looks from the patch (palette, mover position and movement, par effect, intensity, strobe rule), tagged by energy 1–5 and vibe (Chill, Party, Club, Ceremony) | Must |
+| Ambient / talk mode | Dim and slow the show on silence or speech, for speeches and breaks | Should |
+| Stage preview | 2D stage preview with virtual beams, for programming without the lights | Should |
+| MIDI | MIDI learn plus ready-made templates for one or two popular pad controllers (e.g. Akai APC mini) | Must |
 | Fixture library | Profiles for the four target fixtures in every DMX mode, stored as open JSON (Open Fixture Library format) so new fixtures can be added without code | Must |
 | Lamp control | Lamp on/off/reset commands for the discharge-lamp Hydro Beam X12, with a confirmation and a cooldown timer | Must |
 | Remote | iPad as remote for the PC over Wi-Fi | Should |
 | RDM | Discover fixtures and set address/mode remotely | Could |
 | Show files | Save/load/autosave; export/import between PC and iPad | Must |
+| Licensing | No subscription or online licence check needed to perform; works fully offline (online features such as music recognition are optional extras) | Must |
+| Later | Per-track scripted shows from analysed audio files; Serato/Engine/rekordbox integrations; LLM "describe the vibe" assistant | Could (v2) |
 
 ## Non-functional requirements and best practices
 
@@ -211,11 +233,12 @@ Alternatives considered: .NET MAUI (strong on Windows, weaker iPad tooling and c
 ## Open questions for Lee
 
 - [ ] How many of each fixture do you own, and are there plans to add other fixtures?
-- [ ] Which DMX interface, node or wireless transmitters do you already have (WiFLY, D-Fi Hub)?
+- [ ] Which wireless transmitters do you already have (WiFLY, D-Fi Hub)? The interface is decided: ENTTEC ODE Mk3.
 - [ ] Mostly live busking, mostly pre-programmed shows, or both equally?
 - [ ] Is the iPad a standalone controller, a remote for the PC, or both? Which iPad model?
 - [ ] Is a Mac needed, or Windows + iPad only?
 - [ ] Do you use DJ software (Serato, rekordbox, VirtualDJ) that we should sync tempo with?
+- [ ] Which audio feed can the PC or iPad get at gigs (mixer booth/record out, line-in, or room mic only), so Auto Show hears a clean signal?
 - [ ] Any MIDI controller you want to use?
 - [ ] Budget for hardware, and for an Apple Developer account ($99/year) needed to install on iPad beyond 7-day test builds?
 - [ ] Is this for your own gigs only, or might it be sold/shared (affects licensing and fixture-library scope)?
@@ -227,4 +250,6 @@ Alternatives considered: .NET MAUI (strong on Windows, weaker iPad tooling and c
 - [ADJ Hydro Beam X12 product page](https://www.adj.com/hydro-beam-x12) and [datasheet](https://www.fullcompass.com/common/files/85994-HydroBeamX12Datasheet.pdf)
 - [ADJ Hydro Spot 1 user manual](https://goknight.com/content/documentation/ADJ%20HYDRO%20SPOT%201%20-%20USER%20MANUAL.pdf) and [DMX traits](https://goknight.com/content/documentation/ADJ%20Hydro%20Spot%201%20-%20DMX%20Traits%202022-07-21.pdf)
 - [CHAUVET DJ Freedom Par Hex-4 product page](https://www.chauvetdj.com/products/freedom-par-hex-4/), [spec sheet](https://www.chauvetdj.com/wp-content/uploads/pdf/en/freedom-par-hex-4.pdf) and [quick reference guide](https://www.fullcompass.com/common/files/32467-ChauvetFreedomParHex4QuickReferenceGuide.pdf)
+- [DJRizzDMX market research and AI design feature](https://claude.ai/artifact/CR1kLheX12DjwuBQZ21p7z) (Nov 30, 2026): competitor comparison and the basis for Auto Show, Auto Design and the music-sync priorities
+- [ENTTEC ODE Mk3 product page](https://www.enttec.com/product/din/ode-mk3-dmx-ethernet-converter) and [user manual](https://support.enttec.com/user-manuals/ode-mk3)
 - Protocol, interface and stack guidance is from general knowledge of the ANSI E1.11/E1.31/E1.20 and Art-Net 4 standards, not re-checked against the specs for this draft.
