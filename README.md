@@ -1,0 +1,40 @@
+# DJRizzDMX
+
+Lighting controller for a mobile DJ rig (ADJ Focus Hybrid, ADJ Hydro Beam X12, ADJ Hydro Spot 1, CHAUVET DJ Freedom Par Hex-4), for Windows, iPad and Mac. Requirements: [docs/requirements.md](docs/requirements.md). Plan: [docs/milestones.md](docs/milestones.md).
+
+## Layout
+
+| Path | What |
+| --- | --- |
+| `packages/dmx_engine` | Pure-Dart engine: 40 Hz frame loop, Art-Net 4 and sACN output, fixture profiles and rendering, virtual ODE Mk3 simulator. No Flutter, so it is fully testable on the command line. |
+| `packages/dmx_engine/fixtures` | Fixture profiles (Open Fixture Library style JSON), one file per fixture, every DMX mode. |
+| `app` | Flutter app (Windows, iPad, macOS). Runs the engine in its own isolate. |
+| `docs` | Requirements and milestone plan. |
+
+## Try it without hardware
+
+Install Flutter 3.50 (which includes Dart), then:
+
+```sh
+cd packages/dmx_engine
+dart pub get
+dart test                                # protocol bytes, fixtures, rendering, network loopback
+dart run dmx_engine:simulate --demo      # virtual ODE Mk3 + demo show, live channel monitor
+```
+
+`simulate` without `--demo` just listens on Art-Net (6454) and sACN (5568), so the app or any other console can send to `127.0.0.1` and you can watch what each ODE port would output.
+
+Run the app (Windows example):
+
+```sh
+cd app
+flutter run -d windows
+```
+
+Pick **Simulator** to watch the DMX monitor only, or **Art-Net** / **sACN** with the node's IP.
+
+## When the ODE Mk3 arrives
+
+1. In the ODE's web page set port 1 to Art-Net universe 0:0:0 (or sACN 1) and port 2 to 0:0:1 (or sACN 2), both as DMX output. These are the app's defaults.
+2. `dart run dmx_engine:discover` should list the node.
+3. `dart run dmx_engine:send <ode-ip>` runs the demo show on the real rig. Default patch: Focus Hybrid 25ch at 1, Hydro Spot 1 22ch at 26, Hydro Beam X12 18ch at 48 (universe 1); Freedom Par Hex-4 8ch at 1 (universe 2).
