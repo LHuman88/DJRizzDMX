@@ -1,0 +1,230 @@
+# DJRizzDMX – High-Level Requirements
+
+Draft, Nov 30, 2026. The living version is the shared Claude Doc; this file is a snapshot for the repo.
+
+## Purpose and scope
+
+DJRizzDMX is a lighting controller that runs a small mobile DJ rig of four fixture models from a Windows PC and an iPad, live or from pre-built shows. It should be faster to use than a general-purpose console for this exact rig, because every fixture is profiled in advance.
+
+**Goals**
+
+- Control the four target fixtures with no manual channel math: pick a fixture, pick its mode, set its address, done.
+- Two ways to run a gig: live busking (faders, colour/position pickers, effects, flash buttons) and programmed cues/chases, including music-synced (BPM/tap tempo).
+- Same show file opens on PC and iPad; the iPad works as a standalone controller or as a wireless remote for the PC.
+- Output over USB DMX on PC and over the network (Art-Net/sACN) on every platform.
+
+**Non-goals for v1**
+
+- Generic support for thousands of fixtures (an open fixture-definition format keeps the door open later).
+- Pixel mapping, video, 3D visualiser, timecode-locked theatre shows.
+- Multi-universe stadium rigs; v1 targets one universe (512 channels), with a design that allows more.
+
+## Hosted platforms
+
+Windows is the primary platform and the only one that should drive a USB DMX dongle; iPad talks to the lights over the network. iPadOS has no general USB-serial driver support for DMX dongles, so an iPad needs an Art-Net/sACN node (or the PC) between it and the lights.
+
+| Platform | Role | Minimum target | DMX output paths | Notes |
+| --- | --- | --- | --- | --- |
+| Windows PC / laptop | Primary show machine, programming, busking | Windows 10 22H2 / 11, x64 | USB DMX (Enttec Pro-protocol), Art-Net, sACN | Touchscreen and MIDI controller friendly; must survive sleep/USB unplug gracefully |
+| iPad | Standalone controller or wireless remote for the PC | iPadOS 17+, iPad 9th gen or newer | Art-Net, sACN over Wi-Fi/Ethernet adapter | Needs Local Network permission; sACN multicast needs Apple's multicast entitlement, so default to unicast |
+| macOS (optional) | Same role as PC | macOS 13+, Apple silicon | USB DMX, Art-Net, sACN | Comes almost free with a cross-platform UI stack; ship after Windows |
+| Phone (later) | Remote only: blackout, scene buttons, tap tempo | iOS / Android | Talks to PC/iPad, not to lights | Optional; out of v1 scope |
+
+**Platform requirements**
+
+- One show file format, readable on every platform, so a show programmed on the PC runs on the iPad.
+- Touch-first UI (large targets, no hover-only actions) that also works with mouse, keyboard shortcuts and MIDI.
+- Run fully offline at a venue; no cloud account required to perform.
+- When the iPad is a remote, the PC stays the single source of DMX output so two devices never fight over the same universe.
+
+## Target fixtures
+
+Three ADJ moving heads plus one battery LED par; one of each in their largest mode uses 77 of 512 channels, so a single universe covers a typical mobile rig. Recommended default: the largest mode on the movers (smooth 16-bit pan/tilt) and the 8-channel mode on the Hex-4 pars.
+
+| Fixture | Type | DMX modes (channels) | 16-bit channels | Connectors | RDM | Built-in wireless | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| [ADJ Focus Hybrid](https://goknight.com/content/documentation/Focus%20Hybrid%20-%20User%20Manual%2001-30-2023.pdf) | 200 W LED beam/spot/wash mover | Basic 19, Standard 23, Extended 25 | Pan, tilt, dimmer (23/25); zoom (25) | 5-pin XLR in/out | Yes | ADJ WiFLY | Pan 540/630 deg selectable, tilt 270 deg; zoom 2–24 deg; colour wheel, rotating + static gobo wheels, 2 prisms, frost |
+| [ADJ Hydro Beam X12](https://www.adj.com/hydro-beam-x12) | 260 W discharge-lamp beam, IP65 | 14, 18 | Pan, tilt, focus | 5-pin XLR in/out | Yes | WiFLY EXR (listed; built-in vs add-on unclear) | Pan 540, tilt 270 deg; 2 deg beam; lamp life 6,000 h; needs lamp on/off/reset control; discontinued by ADJ |
+| [ADJ Hydro Spot 1](https://goknight.com/content/documentation/ADJ%20HYDRO%20SPOT%201%20-%20USER%20MANUAL.pdf) | LED spot, IP65 | Basic 17, Standard 20, Extended 22 | Pan, tilt (20/22); dimmer, zoom (22) | 5-pin XLR in/out | Yes | ADJ WiFLY | Pan 540/630, tilt 270 deg; zoom 12–23 deg; 2 colour wheels, gobo wheel, 2 prisms, 2 frosts; sleeps after minutes with no DMX |
+| [CHAUVET DJ Freedom Par Hex-4](https://www.chauvetdj.com/products/freedom-par-hex-4/) | Battery RGBAW+UV LED par, 4 × 10 W | 6, 8, 12 | None | 3-pin XLR in/out | Not stated | CHAUVET D-Fi (2.4 GHz) | Up to 8 h on battery (20 h single colour); IR remote; discontinued in 2023 |
+
+**Channel layouts to profile (from the manufacturer DMX charts)**
+
+- Focus Hybrid, 25 ch: pan, pan fine, tilt, tilt fine, colour, rotating gobo, gobo rotation, static gobo, shutter/strobe, dimmer, dimmer fine, prism 1, prism 1 rotate, prism 1 macros, prism 2, prism 2 rotate, prism 2 macros, focus, zoom, zoom fine, frost, dimmer mode, dim curve, pan/tilt speed, special functions.
+- Hydro Spot 1, 22 ch: pan, pan fine, tilt, tilt fine, colour wheel 1, colour wheel 2, gobo, gobo rotation, shutter/strobe, dimmer, dimmer fine, prism, prism rotation, focus, zoom, zoom fine, heavy frost, medium frost, dimmer mode, dim curve, pan/tilt speed, special functions.
+- Hydro Beam X12, 14/18 ch: per-channel chart still to be pulled from [ADJ's DMX traits sheet](https://assets.centryngroup.com/dl/files/HYD120__DL__006.pdf).
+- Freedom Par Hex-4, 8 ch: dimmer, red, green, blue, amber, white, UV, strobe. The 6 ch mode drops dimmer and strobe; the 12 ch mode adds colour macros, auto/sound programs, program speed and dimmer curve.
+
+**What the software must handle because of these fixtures**
+
+- Colour from two different models: wheel-based colour on the movers (snap to the nearest slot) and additive RGBAW+UV mixing on the pars. One colour picker must drive both.
+- "Special functions" channels that reset, toggle WiFLY or fans, or switch lamps: never touched by effects, and only sent from deliberate commands.
+- Fixtures that blackout or sleep when DMX is lost, so continuous output matters.
+- Mode-specific profiles: the same fixture in a different mode is a different channel map, and the patch must say which mode each unit is set to.
+
+## Hardware
+
+Recommended rig: one Art-Net/sACN node with 2 DMX ports on a small dedicated router, so both PC and iPad drive the same lights the same way, plus a Pro-protocol USB interface as a cable-only backup for the PC. Wireless is optional and needs two separate transmitters, one per brand.
+
+| Item | Purpose | Requirement | Example products (not yet chosen) |
+| --- | --- | --- | --- |
+| USB DMX interface | PC to wired DMX | Enttec "DMX USB Pro" widget protocol, opto-isolated, 1 universe; RDM capable is a bonus | Enttec DMX USB Pro, DMXking ultraDMX Micro |
+| Art-Net/sACN node | PC or iPad to wired DMX over the network | Art-Net 4 and sACN in, 1–2 DMX outs, PoE or USB-powered, static IP | DMXking eDMX1 Pro / eDMX2 Pro, Enttec ODE Mk3 |
+| Show router | Private network for PC, iPad, node | Dedicated 5 GHz Wi-Fi, no internet needed, DHCP reservations | Any travel router |
+| ADJ WiFLY transmitter | Wireless DMX to Focus Hybrid, Hydro Spot 1 (and X12 if fitted) | Fed by wired DMX from the node/USB interface; WiFLY channel set to match the fixtures (00–14) | ADJ WiFLY EXR transceiver |
+| CHAUVET D-Fi transmitter | Wireless DMX to Freedom Par Hex-4 | Fed by wired DMX; D-Fi channel matched on the pars | CHAUVET DJ D-Fi Hub |
+| Cabling | Wired runs | 110-ohm DMX cable, 120-ohm terminator, 3-to-5-pin adapters (Hex-4 is 3-pin, ADJ movers are 5-pin) | |
+| Optional | Hands-on control | USB/BLE MIDI controller with faders and pads | Akai APC mini, Novation Launch Control |
+
+**Hardware requirements for the software**
+
+- Auto-detect supported USB interfaces on Windows/macOS and list them by serial number.
+- Discover Art-Net nodes (ArtPoll) and sACN sources; let the user pin a node's IP.
+- Map logical universes to outputs, with the option to send the same universe to more than one output (e.g. USB and Art-Net at once, for a backup path).
+- Treat wireless links as plain DMX ports: the app's job is to set the right universe and addresses; WiFLY/D-Fi pairing happens on the hardware.
+
+## Protocols
+
+DMX512 is the wire to the fixtures; Art-Net and sACN carry that same DMX data over a network; MIDI and OSC are inputs from controllers and other software. v1 must support DMX512 (via USB), Art-Net 4 and sACN; MIDI input should be in v1 because DJ controllers are the natural hands-on surface.
+
+| Protocol | What it does | Priority | Key requirements |
+| --- | --- | --- | --- |
+| DMX512-A (ANSI E1.11) | 512 8-bit channels per universe over RS-485 | Must (v1) | Send full 512-slot frames at a steady ~40 Hz (protocol max is ~44 Hz); keep sending even when nothing changes; 16-bit pan/tilt as coarse+fine pairs |
+| Art-Net 4 | DMX over UDP port 6454 | Must (v1) | ArtDmx unicast to configured node IPs (avoid broadcast on shared Wi-Fi); ArtPoll discovery to list nodes; universe numbering shown as Net/Sub-Net/Universe and as a plain number |
+| sACN (ANSI E1.31) | DMX over UDP port 5568, multicast or unicast | Must (v1) | Universes 1–63999; priority field (default 100); unicast on iPad unless the multicast entitlement is granted; stream-terminated packets on shutdown |
+| RDM (ANSI E1.20) | Two-way: discover fixtures, set address/mode remotely | Should (v2) | Only over USB interfaces that support RDM, or RDMnet/Art-RDM nodes; check per fixture whether RDM is implemented before relying on it |
+| MIDI (USB, BLE, network) | Hardware faders/pads and DJ software | Should (v1) | MIDI-learn mapping to any fader/button; MIDI clock in for BPM sync |
+| OSC (UDP) | Remote control from TouchOSC, other apps | Could (v2) | Documented address space, e.g. /cue/go, /master/level |
+| Ableton Link / audio in | Tempo sync | Could (v2) | Beat detection from the mic/line in as a fallback to tap tempo |
+| ADJ WiFLY / CHAUVET D-Fi | Proprietary 2.4 GHz wireless DMX | Via hardware only | Not something the software speaks: the app outputs DMX to a wired transmitter, which broadcasts. WiFLY and D-Fi are not compatible with each other |
+
+## Functional requirements
+
+The app needs six capabilities: patch, control, program, play back, sync to music, and stay safe. Priorities use MoSCoW (Must / Should / Could) for v1.
+
+| Area | Requirement | Priority |
+| --- | --- | --- |
+| Patch | Add a fixture from the built-in library, choose its DMX mode, set universe + start address; warn on overlapping addresses | Must |
+| Patch | Fixture groups (e.g. "Movers", "Uplights") and a visual stage layout for selecting fixtures | Must |
+| Patch | Invert/swap pan and tilt per fixture; pan/tilt soft limits so beams stay off the audience | Must |
+| Live control | Programmer with attribute pickers: intensity, colour (RGB picker mapped to each fixture's emitters or colour wheel), position (XY pad), gobo, prism, focus, zoom, strobe | Must |
+| Live control | Grand master, blackout, flash/solo buttons, per-group masters | Must |
+| Effects | Built-in effect engine: dimmer chase, colour chase, pan/tilt shapes (circle, figure-8, sweep) with speed, size, phase spread across a group | Must |
+| Programming | Record scenes/presets (position, colour, gobo palettes) and cues; cue lists with fade/delay times; chases | Must |
+| Playback | Playback buttons/faders that run cue lists and chases, with HTP for intensity and LTP for everything else | Must |
+| Music sync | Tap tempo and BPM-locked chases/effects; MIDI clock input | Must |
+| Music sync | Audio beat detection from mic/line-in; Ableton Link | Could |
+| Fixture library | Profiles for the four target fixtures in every DMX mode, stored as open JSON (Open Fixture Library format) so new fixtures can be added without code | Must |
+| Lamp control | Lamp on/off/reset commands for the discharge-lamp Hydro Beam X12, with a confirmation and a cooldown timer | Must |
+| Remote | iPad as remote for the PC over Wi-Fi | Should |
+| RDM | Discover fixtures and set address/mode remotely | Could |
+| Show files | Save/load/autosave; export/import between PC and iPad | Must |
+
+## Non-functional requirements and best practices
+
+The show must never stop because of the software: output keeps running at a steady rate even if the UI hangs, a cable is pulled or the app is backgrounded.
+
+**Reliability and timing**
+
+- Run the DMX output loop on its own thread/isolate at a fixed rate (target 40 Hz, jitter under 5 ms), separate from the UI. The UI only edits state; the engine renders frames.
+- Always transmit full frames continuously. Many fixtures blackout or freeze if the signal stops for about 1 s.
+- Auto-reconnect a USB interface after unplug, and show a clear red "No output" banner until it returns.
+- Autosave the show every change to a journal; recover cleanly after a crash or battery death.
+- On iPad, keep output running while the screen is on and warn that iPadOS suspends network output when the app goes to the background.
+
+**Safety for the rig and audience**
+
+- Pan/tilt limits per fixture so beam fixtures (Hydro Beam X12 is a 2-degree, 260 W beam) can be kept out of audience eye level.
+- Strobe rate cap (photosensitive epilepsy guidance commonly cites keeping flashes at or under 3 per second for audience-facing effects), with an explicit override.
+- Lamp strike, douse and reset on the X12 behind a hold-to-confirm, with a hot-restrike lockout timer.
+- Blackout and grand master always one tap away, on every screen.
+
+**Hardware and wiring best practice (document in the app's help)**
+
+- Use 110-ohm DMX cable, not microphone cable; terminate the last fixture of a daisy chain with a 120-ohm terminator.
+- Keep a chain to 32 devices and 300 m; use an opto-isolated splitter for long or branching runs.
+- Prefer opto-isolated USB interfaces; cheap "Open DMX" style FTDI dongles have unreliable timing on Windows.
+- The three ADJ movers use 5-pin XLR and the Freedom Par Hex-4 uses 3-pin, so a mixed chain needs 3-to-5-pin adapters.
+- On Wi-Fi, use a dedicated 5 GHz router for the show (2.4 GHz is shared with D-Fi/WiFLY and the crowd's phones), static IPs for nodes, and unicast Art-Net/sACN.
+
+**Usability**
+
+- First-run wizard: pick interface, add fixtures by model, auto-assign addresses, print a patch sheet showing each fixture's DMX address and mode.
+- Dark theme, high-contrast and readable in a dark venue; touch targets at least 44 pt.
+- Every fader and button MIDI-learnable.
+
+**Engineering practice**
+
+- Pure, testable engine core (fixture model, cue engine, effect engine) with unit tests that assert exact DMX byte output.
+- A loopback/virtual output and an on-screen DMX channel monitor for testing without hardware.
+- Version the show-file schema and fixture profiles; migrate old files automatically.
+- CI builds for Windows and iPad on every PR; signed releases.
+
+## Suggested tech stack and architecture
+
+Recommendation: Flutter (Dart) for one codebase across Windows, iPad and macOS, with the DMX engine as a pure-Dart package running in its own isolate. It is the simplest route to a touch-first UI on all three platforms from one developer.
+
+```mermaid
+flowchart LR
+  subgraph Inputs
+    UI[Flutter touch UI]
+    MIDI[MIDI controller]
+    REM[iPad remote, OSC]
+    TEMPO[Tap tempo, clock]
+  end
+  subgraph Core["Engine (own isolate)"]
+    LIB[Show + fixture library]
+    CUE[Cues, chases, effects]
+    LOOP[40 Hz DMX frame loop]
+  end
+  subgraph Drivers[Output drivers]
+    USBD[USB DMX Pro]
+    AN[Art-Net 4]
+    SACN[sACN E1.31]
+  end
+  UI --> Core
+  MIDI --> Core
+  REM --> Core
+  TEMPO --> Core
+  Core --> USBD --> USBI[USB interface]
+  Core --> AN --> NODE[Network node]
+  Core --> SACN --> NODE
+  USBI --> RIG["DMX to 4 fixtures (wired or WiFLY / D-Fi)"]
+  NODE --> RIG
+```
+
+Inputs only change show state; the engine owns timing and pushes the same frame to every output that universe is patched to.
+
+| Layer | Choice | Why |
+| --- | --- | --- |
+| UI | Flutter 3.x, Material 3 dark theme | One codebase for Windows, iPadOS, macOS; good touch and custom-widget support (faders, XY pads) |
+| Engine | Pure Dart package, own isolate, fixed-rate loop | Testable without UI; isolate keeps output steady while the UI is busy |
+| USB DMX | Enttec Pro widget protocol over serial (libserialport via FFI) | Covers Enttec and DMXking interfaces; desktop only |
+| Network | Dart UDP sockets: Art-Net 4, sACN | Works on every platform including iPad |
+| MIDI / OSC | flutter_midi_command (USB + BLE MIDI); small OSC codec over UDP | Hardware controllers and TouchOSC |
+| Fixture profiles | Open Fixture Library JSON | Open, documented format; community profiles for future fixtures |
+| Show files | Versioned JSON (zipped), autosave journal | Human-readable, diffable, portable PC to iPad |
+| Tests and CI | Dart unit tests asserting DMX bytes; GitHub Actions building Windows and iPad | Catch regressions without hardware |
+
+Alternatives considered: .NET MAUI (strong on Windows, weaker iPad tooling and custom touch controls); Rust engine + Flutter UI via FFI (best timing, more build complexity; a good upgrade path if Dart timing ever falls short); web app/PWA (no USB serial on iPad Safari and background limits, so not suitable).
+
+## Open questions for Lee
+
+- [ ] How many of each fixture do you own, and are there plans to add other fixtures?
+- [ ] Which DMX interface, node or wireless transmitters do you already have (WiFLY, D-Fi Hub)?
+- [ ] Mostly live busking, mostly pre-programmed shows, or both equally?
+- [ ] Is the iPad a standalone controller, a remote for the PC, or both? Which iPad model?
+- [ ] Is a Mac needed, or Windows + iPad only?
+- [ ] Do you use DJ software (Serato, rekordbox, VirtualDJ) that we should sync tempo with?
+- [ ] Any MIDI controller you want to use?
+- [ ] Budget for hardware, and for an Apple Developer account ($99/year) needed to install on iPad beyond 7-day test builds?
+- [ ] Is this for your own gigs only, or might it be sold/shared (affects licensing and fixture-library scope)?
+- [ ] Is the Hydro Beam X12's WiFLY built in on your units, or does it need an add-on?
+
+## Sources
+
+- [ADJ Focus Hybrid user manual (Jan 2023)](https://goknight.com/content/documentation/Focus%20Hybrid%20-%20User%20Manual%2001-30-2023.pdf) and [DMX traits](https://goknight.com/content/documentation/ADJ%20Focus%20Hybrid%20-%20DMX%20Traits.pdf)
+- [ADJ Hydro Beam X12 product page](https://www.adj.com/hydro-beam-x12) and [datasheet](https://www.fullcompass.com/common/files/85994-HydroBeamX12Datasheet.pdf)
+- [ADJ Hydro Spot 1 user manual](https://goknight.com/content/documentation/ADJ%20HYDRO%20SPOT%201%20-%20USER%20MANUAL.pdf) and [DMX traits](https://goknight.com/content/documentation/ADJ%20Hydro%20Spot%201%20-%20DMX%20Traits%202022-07-21.pdf)
+- [CHAUVET DJ Freedom Par Hex-4 product page](https://www.chauvetdj.com/products/freedom-par-hex-4/), [spec sheet](https://www.chauvetdj.com/wp-content/uploads/pdf/en/freedom-par-hex-4.pdf) and [quick reference guide](https://www.fullcompass.com/common/files/32467-ChauvetFreedomParHex4QuickReferenceGuide.pdf)
+- Protocol, interface and stack guidance is from general knowledge of the ANSI E1.11/E1.31/E1.20 and Art-Net 4 standards, not re-checked against the specs for this draft.
