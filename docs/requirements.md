@@ -9,15 +9,20 @@ DJRizzDMX is a lighting controller that runs a small mobile DJ rig of four fixtu
 **Goals**
 
 - Control the four target fixtures with no manual channel math: pick a fixture, pick its mode, set its address, done.
-- Two ways to run a gig: live busking (faders, colour/position pickers, effects, flash buttons) and programmed cues/chases, including music-synced (BPM/tap tempo).
+- Three ways to run a gig: live busking (faders, colour/position pickers, effects, flash buttons), programmed cues/chases synced to music (tap tempo, MIDI clock, audio beat detection), and an Auto Show autopilot that runs the rig from live audio.
 - Same show file opens on PC and iPad; the iPad works as a standalone controller or as a wireless remote for the PC.
 - Output over USB DMX on PC and over the network (Art-Net/sACN) on every platform.
 
 **Non-goals for v1**
 
 - Generic support for thousands of fixtures (an open fixture-definition format keeps the door open later).
-- Pixel mapping, video, 3D visualiser, timecode-locked theatre shows.
+- Pixel mapping, video, 3D visualiser, timecode-locked theatre shows (a 2D stage preview is in scope).
 - Multi-universe stadium rigs; v1 targets one universe (512 channels), with a design that allows more.
+- Planned for v2, not v1: per-track scripted shows, DJ-software integrations (Serato, Engine, rekordbox, Pro DJ Link) and an LLM "describe the vibe" assistant.
+
+**Target user and positioning**
+
+One person designs and runs the lights at a mid-size party, wedding, club night or corporate event, often while also DJing or hosting: 4 to 20 fixtures in one universe, under an hour to set up, little or no rehearsal. DJRizzDMX is a fast busking controller with a built-in Auto Show autopilot, pre-profiled for this rig, on Windows and iPad, with no subscription needed to perform. The reasoning is in the [market research](https://claude.ai/artifact/CR1kLheX12DjwuBQZ21p7z).
 
 ## Hosted platforms
 
@@ -94,13 +99,15 @@ DMX512 is the wire to the fixtures; Art-Net and sACN carry that same DMX data ov
 | sACN (ANSI E1.31) | DMX over UDP port 5568, multicast or unicast | Must (v1) | Universes 1–63999; priority field (default 100); unicast on iPad unless the multicast entitlement is granted; stream-terminated packets on shutdown |
 | RDM (ANSI E1.20) | Two-way: discover fixtures, set address/mode remotely | Should (v2) | Only over USB interfaces that support RDM, or RDMnet/Art-RDM nodes; check per fixture whether RDM is implemented before relying on it |
 | MIDI (USB, BLE, network) | Hardware faders/pads and DJ software | Should (v1) | MIDI-learn mapping to any fader/button; MIDI clock in for BPM sync |
+| Audio in (mic / line-in) | Beat and energy analysis for tempo and Auto Show | Must (v1) | BPM and beat phase, energy, low/mid/high bands, silence detection; works with any DJ setup |
+| Ableton Link | Network tempo and phase sync | Should (v1) | Join a Link session for BPM and beat phase |
+| OS2L | Beat and BPM messages from VirtualDJ | Should (v1) | Receive beat/BPM over the local network |
 | OSC (UDP) | Remote control from TouchOSC, other apps | Could (v2) | Documented address space, e.g. /cue/go, /master/level |
-| Ableton Link / audio in | Tempo sync | Could (v2) | Beat detection from the mic/line in as a fallback to tap tempo |
 | ADJ WiFLY / CHAUVET D-Fi | Proprietary 2.4 GHz wireless DMX | Via hardware only | Not something the software speaks: the app outputs DMX to a wired transmitter, which broadcasts. WiFLY and D-Fi are not compatible with each other |
 
 ## Functional requirements
 
-The app needs six capabilities: patch, control, program, play back, sync to music, and stay safe. Priorities use MoSCoW (Must / Should / Could) for v1.
+The app needs seven capabilities: patch, control, program, play back, sync to music, run itself (Auto Show), and stay safe. Priorities use MoSCoW (Must / Should / Could) for v1.
 
 | Area | Requirement | Priority |
 | --- | --- | --- |
@@ -109,16 +116,25 @@ The app needs six capabilities: patch, control, program, play back, sync to musi
 | Patch | Invert/swap pan and tilt per fixture; pan/tilt soft limits so beams stay off the audience | Must |
 | Live control | Programmer with attribute pickers: intensity, colour (RGB picker mapped to each fixture's emitters or colour wheel), position (XY pad), gobo, prism, focus, zoom, strobe | Must |
 | Live control | Grand master, blackout, flash/solo buttons, per-group masters | Must |
+| Live control | Busking page: group masters, colour palette and position preset buttons, effect buttons, blinder, strobe and blackout on one screen | Must |
 | Effects | Built-in effect engine: dimmer chase, colour chase, pan/tilt shapes (circle, figure-8, sweep) with speed, size, phase spread across a group | Must |
 | Programming | Record scenes/presets (position, colour, gobo palettes) and cues; cue lists with fade/delay times; chases | Must |
 | Playback | Playback buttons/faders that run cue lists and chases, with HTP for intensity and LTP for everything else | Must |
 | Music sync | Tap tempo and BPM-locked chases/effects; MIDI clock input | Must |
-| Music sync | Audio beat detection from mic/line-in; Ableton Link | Could |
+| Music sync | Audio beat detection (BPM and beat phase) from mic/line-in | Must |
+| Music sync | Ableton Link and OS2L (VirtualDJ) tempo sync | Should |
+| Auto Show | Live-audio autopilot: detects beat, energy, builds, drops and silence, and picks looks on 8/16/32-bar phrase boundaries. Operator controls: vibe, energy ceiling, colour lock, no-strobe and no-movement toggles, Hold, Next, accent pads. Manual control always overrides | Must |
+| Auto Design | Generate an editable starter bank of about 30 looks from the patch (palette, mover position and movement, par effect, intensity, strobe rule), tagged by energy 1–5 and vibe (Chill, Party, Club, Ceremony) | Must |
+| Ambient / talk mode | Dim and slow the show on silence or speech, for speeches and breaks | Should |
+| Stage preview | 2D stage preview with virtual beams, for programming without the lights | Should |
+| MIDI | MIDI learn plus ready-made templates for one or two popular pad controllers (e.g. Akai APC mini) | Must |
 | Fixture library | Profiles for the four target fixtures in every DMX mode, stored as open JSON (Open Fixture Library format) so new fixtures can be added without code | Must |
 | Lamp control | Lamp on/off/reset commands for the discharge-lamp Hydro Beam X12, with a confirmation and a cooldown timer | Must |
 | Remote | iPad as remote for the PC over Wi-Fi | Should |
 | RDM | Discover fixtures and set address/mode remotely | Could |
 | Show files | Save/load/autosave; export/import between PC and iPad | Must |
+| Licensing | No subscription or online licence check needed to perform; works fully offline | Must |
+| Later | Per-track scripted shows from analysed audio files; Serato/Engine/rekordbox integrations; LLM "describe the vibe" assistant | Could (v2) |
 
 ## Non-functional requirements and best practices
 
@@ -216,6 +232,7 @@ Alternatives considered: .NET MAUI (strong on Windows, weaker iPad tooling and c
 - [ ] Is the iPad a standalone controller, a remote for the PC, or both? Which iPad model?
 - [ ] Is a Mac needed, or Windows + iPad only?
 - [ ] Do you use DJ software (Serato, rekordbox, VirtualDJ) that we should sync tempo with?
+- [ ] Which audio feed can the PC or iPad get at gigs (mixer booth/record out, line-in, or room mic only), so Auto Show hears a clean signal?
 - [ ] Any MIDI controller you want to use?
 - [ ] Budget for hardware, and for an Apple Developer account ($99/year) needed to install on iPad beyond 7-day test builds?
 - [ ] Is this for your own gigs only, or might it be sold/shared (affects licensing and fixture-library scope)?
@@ -227,4 +244,5 @@ Alternatives considered: .NET MAUI (strong on Windows, weaker iPad tooling and c
 - [ADJ Hydro Beam X12 product page](https://www.adj.com/hydro-beam-x12) and [datasheet](https://www.fullcompass.com/common/files/85994-HydroBeamX12Datasheet.pdf)
 - [ADJ Hydro Spot 1 user manual](https://goknight.com/content/documentation/ADJ%20HYDRO%20SPOT%201%20-%20USER%20MANUAL.pdf) and [DMX traits](https://goknight.com/content/documentation/ADJ%20Hydro%20Spot%201%20-%20DMX%20Traits%202022-07-21.pdf)
 - [CHAUVET DJ Freedom Par Hex-4 product page](https://www.chauvetdj.com/products/freedom-par-hex-4/), [spec sheet](https://www.chauvetdj.com/wp-content/uploads/pdf/en/freedom-par-hex-4.pdf) and [quick reference guide](https://www.fullcompass.com/common/files/32467-ChauvetFreedomParHex4QuickReferenceGuide.pdf)
+- [DJRizzDMX market research and AI design feature](https://claude.ai/artifact/CR1kLheX12DjwuBQZ21p7z) (Nov 30, 2026): competitor comparison and the basis for Auto Show, Auto Design and the music-sync priorities
 - Protocol, interface and stack guidance is from general knowledge of the ANSI E1.11/E1.31/E1.20 and Art-Net 4 standards, not re-checked against the specs for this draft.
