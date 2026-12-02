@@ -54,6 +54,7 @@ class RangeOption {
     required this.capability,
     required this.label,
     this.slotColor,
+    this.slotGobo,
     this.isSlot = false,
   });
 
@@ -62,6 +63,9 @@ class RangeOption {
 
   /// For colour wheel slots: the colour of the filter.
   final Rgb? slotColor;
+
+  /// For gobo wheel slots: the drawing to show (see [WheelSlot.gobo]).
+  final String? slotGobo;
 
   /// True for whole wheel slots (not rotation, shake or split colours).
   final bool isSlot;
@@ -280,6 +284,7 @@ class FixtureControlLayout {
                   label: _optionLabel(profile, cap, _firstSlotRange(c, cap)),
                   isSlot: _firstSlotRange(c, cap),
                   slotColor: _slotColor(profile, cap),
+                  slotGobo: _slot(profile, cap)?.gobo,
                 ),
             ],
     );
@@ -362,6 +367,17 @@ class FixtureControlLayout {
     return (counts.entries.toList()..sort((a, b) => b.value - a.value))
         .first
         .key;
+  }
+
+  /// The wheel slot a whole-slot [cap] selects, or null.
+  static WheelSlot? _slot(FixtureProfile profile, Capability cap) {
+    if (cap.type != 'WheelSlot') return null;
+    final n = cap.slotNumber;
+    final wheel = profile.wheels[cap.wheel];
+    if (n == null || wheel == null || n != n.floorToDouble()) return null;
+    final i = n.floor();
+    if (i < 1 || i > wheel.slots.length) return null;
+    return wheel.slots[i - 1];
   }
 
   static Rgb? _slotColor(FixtureProfile profile, Capability cap) {

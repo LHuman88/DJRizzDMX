@@ -339,13 +339,14 @@ class Wheel {
               type: s['type'] as String,
               name: s['name'] as String?,
               colors: ((s['colors'] as List?) ?? const []).cast<String>(),
+              gobo: s['djrizzGobo'] as String?,
             ),
         ],
       );
 }
 
 class WheelSlot {
-  WheelSlot({required this.type, this.name, this.colors = const []});
+  WheelSlot({required this.type, this.name, this.colors = const [], this.gobo});
 
   /// `Open`, `Color`, `Gobo`, `Closed`, ...
   final String type;
@@ -353,6 +354,11 @@ class WheelSlot {
 
   /// Hex colours, e.g. `#ff0000`. Empty for non-colour slots.
   final List<String> colors;
+
+  /// Which drawing the control page shows for this slot, from the
+  /// profile's `djrizzGobo` key (e.g. `spiral`, `aperture-s`, `open`).
+  /// Traced from the gobo wheel drawings in the manufacturer's manual.
+  final String? gobo;
 }
 
 /// A DMX mode: which channel sits at each offset from the start address.

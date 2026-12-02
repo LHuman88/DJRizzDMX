@@ -10,7 +10,7 @@
       "DJRizzDMX"
     ],
     "createDate": "2026-11-30",
-    "lastModifyDate": "2026-11-30"
+    "lastModifyDate": "2026-12-02"
   },
   "links": {
     "other": [
@@ -146,71 +146,88 @@
     "Gobo Wheel": {
       "slots": [
         {
-          "type": "Open"
+          "type": "Open",
+          "djrizzGobo": "open"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 1"
+          "name": "Gobo 1",
+          "djrizzGobo": "aperture-xs"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 2"
+          "name": "Gobo 2",
+          "djrizzGobo": "aperture-s"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 3"
+          "name": "Gobo 3",
+          "djrizzGobo": "aperture-m"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 4"
+          "name": "Gobo 4",
+          "djrizzGobo": "aperture-l"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 5"
+          "name": "Gobo 5",
+          "djrizzGobo": "bar"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 6"
+          "name": "Gobo 6",
+          "djrizzGobo": "bar-diagonal"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 7"
+          "name": "Gobo 7",
+          "djrizzGobo": "cross-x"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 8"
+          "name": "Gobo 8",
+          "djrizzGobo": "dashes-grid"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 9"
+          "name": "Gobo 9",
+          "djrizzGobo": "ring-dashed"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 10"
+          "name": "Gobo 10",
+          "djrizzGobo": "dashes-scatter"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 11"
+          "name": "Gobo 11",
+          "djrizzGobo": "burst"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 12"
+          "name": "Gobo 12",
+          "djrizzGobo": "swirl-broken"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 13"
+          "name": "Gobo 13",
+          "djrizzGobo": "dots-grid"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 14"
+          "name": "Gobo 14",
+          "djrizzGobo": "bars-3"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 15"
+          "name": "Gobo 15",
+          "djrizzGobo": "triangle-outline"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 16"
+          "name": "Gobo 16",
+          "djrizzGobo": "ring-broken"
         }
       ]
     }
@@ -1490,7 +1507,8 @@
     "notes": [
       "Discharge lamp: strike with Special Functions 130-139 and douse with 230-239. ADJ does not state hold times or cooldown; the app will add a hold-to-confirm and a hot-restrike lockout.",
       "ADJ's chart does not say which prism is the 6-facet linear and which the 24-facet circular, or whether 'Open' on prism and frost means in or out. Verify on a real unit.",
-      "Colour range 040-043 (Cyan) is printed as 04-043 by ADJ."
+      "Colour range 040-043 (Cyan) is printed as 04-043 by ADJ.",
+      "Gobo icons follow the static gobo wheel drawing on page 17 of ADJ's user manual (06/09/2023). ADJ does not number the drawing, so the order (open, then the 4 beam reducers smallest first, then going round the wheel) is a best reading. Verify on a real unit."
     ]
   }
 }

@@ -2,6 +2,7 @@ import 'package:dmx_engine/dmx_engine.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../rig_controller.dart';
+import '../widgets/gobo_icon.dart';
 import '../widgets/xy_pad.dart';
 
 Color rgbColor(Rgb c) => Color.from(alpha: 1, red: c.r, green: c.g, blue: c.b);
@@ -563,10 +564,11 @@ class RangeControl extends StatelessWidget {
     if (c != null) {
       return CircleAvatar(backgroundColor: rgbColor(c), radius: 10);
     }
+    if (o.slotGobo != null) return GoboIcon(o.slotGobo);
     final label = o.label.toLowerCase();
     if (label.startsWith('open')) {
       return const Icon(Icons.circle_outlined, size: 18);
     }
-    return const Icon(Icons.blur_on, size: 18);
+    return const GoboIcon(null);
   }
 }

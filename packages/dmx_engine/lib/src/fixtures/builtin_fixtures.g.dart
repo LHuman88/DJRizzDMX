@@ -16,7 +16,7 @@ const Map<String, String> builtinFixtureJson = {
       "DJRizzDMX"
     ],
     "createDate": "2026-11-30",
-    "lastModifyDate": "2026-11-30"
+    "lastModifyDate": "2026-12-02"
   },
   "links": {
     "manual": [
@@ -128,39 +128,48 @@ const Map<String, String> builtinFixtureJson = {
     "Rotating Gobo Wheel": {
       "slots": [
         {
-          "type": "Open"
+          "type": "Open",
+          "djrizzGobo": "open"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 1"
+          "name": "Gobo 1",
+          "djrizzGobo": "bars-2"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 2"
+          "name": "Gobo 2",
+          "djrizzGobo": "dots-radial"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 3"
+          "name": "Gobo 3",
+          "djrizzGobo": "spiral"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 4"
+          "name": "Gobo 4",
+          "djrizzGobo": "sunburst"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 5"
+          "name": "Gobo 5",
+          "djrizzGobo": "cross-x"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 6"
+          "name": "Gobo 6",
+          "djrizzGobo": "ring-of-dots"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 7"
+          "name": "Gobo 7",
+          "djrizzGobo": "rosette"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 8"
+          "name": "Gobo 8",
+          "djrizzGobo": "dots-texture"
         }
       ]
     },
@@ -168,67 +177,83 @@ const Map<String, String> builtinFixtureJson = {
       "slots": [
         {
           "type": "Open",
-          "name": "Open 8 mm"
+          "name": "Open 8 mm",
+          "djrizzGobo": "open"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 1"
+          "name": "Gobo 1",
+          "djrizzGobo": "aperture-xs"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 2"
+          "name": "Gobo 2",
+          "djrizzGobo": "aperture-s"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 3"
+          "name": "Gobo 3",
+          "djrizzGobo": "aperture-m"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 4"
+          "name": "Gobo 4",
+          "djrizzGobo": "cloud"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 5"
+          "name": "Gobo 5",
+          "djrizzGobo": "shards"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 6"
+          "name": "Gobo 6",
+          "djrizzGobo": "splash"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 7"
+          "name": "Gobo 7",
+          "djrizzGobo": "trefoil"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 8"
+          "name": "Gobo 8",
+          "djrizzGobo": "star-4"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 9"
+          "name": "Gobo 9",
+          "djrizzGobo": "petals-3"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 10"
+          "name": "Gobo 10",
+          "djrizzGobo": "triangle-concave"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 11"
+          "name": "Gobo 11",
+          "djrizzGobo": "bars-4"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 12"
+          "name": "Gobo 12",
+          "djrizzGobo": "dots-few"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 13"
+          "name": "Gobo 13",
+          "djrizzGobo": "ring-of-dots"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 14"
+          "name": "Gobo 14",
+          "djrizzGobo": "dots-cluster"
         },
         {
           "type": "Open",
-          "name": "Open 15 mm"
+          "name": "Open 15 mm",
+          "djrizzGobo": "open"
         }
       ]
     }
@@ -1844,7 +1869,7 @@ const Map<String, String> builtinFixtureJson = {
             164
           ],
           "type": "Maintenance",
-          "comment": "Pan/tilt speed 2 (hold 5 s)"
+          "comment": "Pan/tilt speed 2"
         },
         {
           "dmxRange": [
@@ -2041,8 +2066,8 @@ const Map<String, String> builtinFixtureJson = {
   ],
   "djrizz": {
     "notes": [
-      "19ch mode: ADJ's DMX traits sheet leaves channels 12-14 blank. They are assumed to be Prism 2, Prism 2 rotation and Prism 2 macros, as in the 23ch mode. Verify on a real unit.",
-      "Colour wheel slot colours are approximations of the named filters."
+      "Colour wheel slot colours are approximations of the named filters.",
+      "Gobo icons follow the wheel drawings on page 16 of ADJ's user manual (01/30/2023). Static gobos 1-3 are beam reducers (small apertures)."
     ]
   }
 }
@@ -2060,7 +2085,7 @@ const Map<String, String> builtinFixtureJson = {
       "DJRizzDMX"
     ],
     "createDate": "2026-11-30",
-    "lastModifyDate": "2026-11-30"
+    "lastModifyDate": "2026-12-02"
   },
   "links": {
     "other": [
@@ -2196,71 +2221,88 @@ const Map<String, String> builtinFixtureJson = {
     "Gobo Wheel": {
       "slots": [
         {
-          "type": "Open"
+          "type": "Open",
+          "djrizzGobo": "open"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 1"
+          "name": "Gobo 1",
+          "djrizzGobo": "aperture-xs"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 2"
+          "name": "Gobo 2",
+          "djrizzGobo": "aperture-s"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 3"
+          "name": "Gobo 3",
+          "djrizzGobo": "aperture-m"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 4"
+          "name": "Gobo 4",
+          "djrizzGobo": "aperture-l"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 5"
+          "name": "Gobo 5",
+          "djrizzGobo": "bar"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 6"
+          "name": "Gobo 6",
+          "djrizzGobo": "bar-diagonal"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 7"
+          "name": "Gobo 7",
+          "djrizzGobo": "cross-x"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 8"
+          "name": "Gobo 8",
+          "djrizzGobo": "dashes-grid"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 9"
+          "name": "Gobo 9",
+          "djrizzGobo": "ring-dashed"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 10"
+          "name": "Gobo 10",
+          "djrizzGobo": "dashes-scatter"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 11"
+          "name": "Gobo 11",
+          "djrizzGobo": "burst"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 12"
+          "name": "Gobo 12",
+          "djrizzGobo": "swirl-broken"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 13"
+          "name": "Gobo 13",
+          "djrizzGobo": "dots-grid"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 14"
+          "name": "Gobo 14",
+          "djrizzGobo": "bars-3"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 15"
+          "name": "Gobo 15",
+          "djrizzGobo": "triangle-outline"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 16"
+          "name": "Gobo 16",
+          "djrizzGobo": "ring-broken"
         }
       ]
     }
@@ -3540,7 +3582,8 @@ const Map<String, String> builtinFixtureJson = {
     "notes": [
       "Discharge lamp: strike with Special Functions 130-139 and douse with 230-239. ADJ does not state hold times or cooldown; the app will add a hold-to-confirm and a hot-restrike lockout.",
       "ADJ's chart does not say which prism is the 6-facet linear and which the 24-facet circular, or whether 'Open' on prism and frost means in or out. Verify on a real unit.",
-      "Colour range 040-043 (Cyan) is printed as 04-043 by ADJ."
+      "Colour range 040-043 (Cyan) is printed as 04-043 by ADJ.",
+      "Gobo icons follow the static gobo wheel drawing on page 17 of ADJ's user manual (06/09/2023). ADJ does not number the drawing, so the order (open, then the 4 beam reducers smallest first, then going round the wheel) is a best reading. Verify on a real unit."
     ]
   }
 }
@@ -3558,7 +3601,7 @@ const Map<String, String> builtinFixtureJson = {
       "DJRizzDMX"
     ],
     "createDate": "2026-11-30",
-    "lastModifyDate": "2026-11-30"
+    "lastModifyDate": "2026-12-02"
   },
   "links": {
     "manual": [
@@ -3713,31 +3756,38 @@ const Map<String, String> builtinFixtureJson = {
     "Gobo Wheel": {
       "slots": [
         {
-          "type": "Open"
+          "type": "Open",
+          "djrizzGobo": "open"
         },
         {
           "type": "Gobo",
-          "name": "Dotted Tunnel"
+          "name": "Dotted Tunnel",
+          "djrizzGobo": "ring-of-dots"
         },
         {
           "type": "Gobo",
-          "name": "Scattered Triangles"
+          "name": "Scattered Triangles",
+          "djrizzGobo": "triangles-scatter"
         },
         {
           "type": "Gobo",
-          "name": "Swipe"
+          "name": "Swipe",
+          "djrizzGobo": "waves"
         },
         {
           "type": "Gobo",
-          "name": "Flower Petals"
+          "name": "Flower Petals",
+          "djrizzGobo": "petals-8"
         },
         {
           "type": "Gobo",
-          "name": "Starry Night"
+          "name": "Starry Night",
+          "djrizzGobo": "dots-dense"
         },
         {
           "type": "Gobo",
-          "name": "Swirl"
+          "name": "Swirl",
+          "djrizzGobo": "vortex"
         }
       ]
     }
@@ -5223,7 +5273,8 @@ const Map<String, String> builtinFixtureJson = {
   "djrizz": {
     "notes": [
       "Goes to sleep after a few minutes without DMX, so output must run continuously.",
-      "Colour wheel slot colours are approximations of the named filters."
+      "Colour wheel slot colours are approximations of the named filters.",
+      "Gobo icons follow the wheel drawing on page 15 of ADJ's user manual."
     ]
   }
 }
@@ -5241,7 +5292,7 @@ const Map<String, String> builtinFixtureJson = {
       "DJRizzDMX"
     ],
     "createDate": "2026-11-30",
-    "lastModifyDate": "2026-11-30"
+    "lastModifyDate": "2026-12-02"
   },
   "links": {
     "manual": [
@@ -5331,10 +5382,66 @@ const Map<String, String> builtinFixtureJson = {
         {
           "dmxRange": [
             11,
+            30
+          ],
+          "type": "ColorPreset",
+          "comment": "Colour fade: R 100%, G 0→100%, B 0"
+        },
+        {
+          "dmxRange": [
+            31,
+            50
+          ],
+          "type": "ColorPreset",
+          "comment": "Colour fade: R 100→0%, G 100%, B 0"
+        },
+        {
+          "dmxRange": [
+            51,
+            70
+          ],
+          "type": "ColorPreset",
+          "comment": "Colour fade: R 0, G 100%, B 0→100%"
+        },
+        {
+          "dmxRange": [
+            71,
+            90
+          ],
+          "type": "ColorPreset",
+          "comment": "Colour fade: R 0, G 100→0%, B 100%"
+        },
+        {
+          "dmxRange": [
+            91,
+            110
+          ],
+          "type": "ColorPreset",
+          "comment": "Colour fade: R 0→100%, G 0, B 100%"
+        },
+        {
+          "dmxRange": [
+            111,
+            130
+          ],
+          "type": "ColorPreset",
+          "comment": "Colour fade: R 100%, G 0, B 100→0%"
+        },
+        {
+          "dmxRange": [
+            131,
+            150
+          ],
+          "type": "ColorPreset",
+          "comment": "Colour fade: R 100%, G 0→100%, B 0→100%"
+        },
+        {
+          "dmxRange": [
+            151,
             170
           ],
           "type": "ColorPreset",
-          "comment": "Colour fade presets (RGB sweeps)"
+          "comment": "Colour fade: R 100→0%, G 100→0%, B 100%"
         },
         {
           "dmxRange": [
@@ -5496,7 +5603,7 @@ const Map<String, String> builtinFixtureJson = {
           "type": "EffectSpeed",
           "speedStart": "slow",
           "speedEnd": "fast",
-          "comment": "Program speed; sound sensitivity when Programs is 241-255"
+          "comment": "Program speed; when Programs is 241-255 this is sound sensitivity (0-10 no function, 11-255 sensitivity 0-100%)"
         }
       ]
     },
