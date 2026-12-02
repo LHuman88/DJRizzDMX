@@ -76,8 +76,17 @@ void main() {
 
     expect(control(l, 'Zoom').kind, ControlKind.fader);
     expect(control(l, 'Zoom').section, ControlSection.beam);
-    expect(control(l, 'Prism 1 Macros').section, ControlSection.beam);
+    expect(control(l, 'Rotating Gobo Wheel').section, ControlSection.gobo);
+    expect(control(l, 'Gobo Rotation').section, ControlSection.gobo);
+    expect(control(l, 'Prism 1 Macros').section, ControlSection.prism);
     expect(control(l, 'Special Functions').isProtected, isTrue);
+  });
+
+  test('wheel slots get one button each; repeats go in the menu', () {
+    final wheel = control(layout(Fixtures.hydroBeamX12, '18ch'), 'Color Wheel');
+    final slots = wheel.options.where((o) => o.isSlot).toList();
+    expect(slots, hasLength(15));
+    expect(slots.map((o) => o.capability.slotNumber).toSet(), hasLength(15));
   });
 
   test('Freedom Par Hex-4 gets a colour mixer over all six emitters', () {

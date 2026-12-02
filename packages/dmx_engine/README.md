@@ -28,4 +28,4 @@ The control page is derived from the capabilities: a dimmer gets a fader, pan an
 }
 ```
 
-`control` is `fader`, `ranges` or `wheel`; `section` is `intensity`, `position`, `color`, `beam`, `shutter`, `effects`, `speed` or `special`.
+`control` is `fader`, `ranges` or `wheel`; `section` is `intensity`, `position`, `color`, `gobo`, `prism`, `beam` (focus, zoom, frost), `shutter`, `effects`, `speed` or `special`.

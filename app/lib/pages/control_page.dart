@@ -138,34 +138,105 @@ class _FixtureControlPanelState extends State<FixtureControlPanel> {
 
     return LayoutBuilder(
       builder: (context, box) {
-        final columns = (box.maxWidth / 420).floor().clamp(1, 3);
-        final width = (box.maxWidth - 32 - (columns - 1) * 12) / columns;
-        return ListView(
-          key: Key('panel:${entry.id}'),
-          padding: const EdgeInsets.all(16),
-          children: [
-            header,
-            if (profile.notes.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text(
-                  profile.notes.join(' '),
-                  style: text.bodySmall?.copyWith(color: Colors.white38),
-                ),
-              ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 12,
-              runSpacing: 12,
-              children: [
-                for (final c in cards) SizedBox(width: width, child: c),
-              ],
+        const gap = 10.0;
+        final columns = ((box.maxWidth - 32 + gap) / (340 + gap)).floor().clamp(
+          1,
+          4,
+        );
+        final width = (box.maxWidth - 32 - (columns - 1) * gap) / columns;
+        // Masonry: each card goes in the column that is currently shortest,
+        // so a tall card (pan/tilt) doesn't leave a hole beside short ones.
+        final stacks = List.generate(columns, (_) => <Widget>[]);
+        final heights = List.filled(columns, 0.0);
+        for (final (i, group) in layout.groups.indexed) {
+          var col = 0;
+          for (var c = 1; c < columns; c++) {
+            if (heights[c] < heights[col] - 1) col = c;
+          }
+          if (stacks[col].isNotEmpty) {
+            stacks[col].add(const SizedBox(height: gap));
+          }
+          stacks[col].add(cards[i]);
+          heights[col] += _estimateHeight(group, width) + gap;
+        }
+        final theme = Theme.of(context);
+        return Theme(
+          // Denser controls so more of the fixture fits on one screen.
+          // Touch targets stay at least 36 px for the iPad.
+          data: theme.copyWith(
+            visualDensity: VisualDensity.compact,
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            sliderTheme: theme.sliderTheme.copyWith(
+              overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
             ),
-          ],
+            chipTheme: theme.chipTheme.copyWith(
+              labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+            ),
+          ),
+          child: ListView(
+            key: Key('panel:${entry.id}'),
+            padding: const EdgeInsets.all(16),
+            children: [
+              header,
+              if (profile.notes.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    profile.notes.join(' '),
+                    style: text.bodySmall?.copyWith(color: Colors.white38),
+                  ),
+                ),
+              const SizedBox(height: 10),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final (i, stack) in stacks.indexed) ...[
+                    if (i > 0) const SizedBox(width: gap),
+                    SizedBox(
+                      width: width,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: stack,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ),
         );
       },
     );
   }
+}
+
+/// Rough rendered height of a section card, for balancing columns. Only
+/// the relative sizes matter.
+double _estimateHeight(ControlGroup group, double width) {
+  // Chips per row, roughly 110 px each.
+  final perRow = ((width - 24) / 110).floor().clamp(1, 8);
+  var h = 44.0; // card title and padding
+  for (final c in group.controls) {
+    h += 34; // control header + divider
+    switch (c.kind) {
+      case ControlKind.fader:
+        h += 36;
+      case ControlKind.xyPad:
+        h += 200 + 2 * 36 + 8;
+      case ControlKind.colorMix:
+        h += 44 + c.channels.length * 34;
+      case ControlKind.wheel:
+        final slots = c.options.where((o) => o.isSlot).length;
+        h += (slots / perRow).ceil() * 38 + 44;
+      case ControlKind.ranges:
+        h += c.options.length <= 8
+            ? (c.options.length / perRow).ceil() * 38
+            : 44;
+        if (c.options.any((o) => o.isProportional)) h += 36;
+    }
+  }
+  return h;
 }
 
 class _SectionCard extends StatelessWidget {
@@ -190,7 +261,7 @@ class _SectionCard extends StatelessWidget {
     return Card(
       margin: EdgeInsets.zero,
       child: Padding(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -212,7 +283,7 @@ class _SectionCard extends StatelessWidget {
                 'Resets, lamp and dimmer-mode settings. Unlock to change them.',
                 style: text.bodySmall?.copyWith(color: Colors.orangeAccent),
               ),
-            for (final c in children) ...[const Divider(height: 20), c],
+            for (final c in children) ...[const Divider(height: 14), c],
           ],
         ),
       ),

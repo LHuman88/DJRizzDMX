@@ -59,8 +59,10 @@ class _ControlHeader extends StatelessWidget {
     required this.rig,
     this.onRelease,
     this.trailing,
+    this.actions = const [],
   });
 
+  final List<Widget> actions;
   final String label;
   final FixturePatchEntry entry;
   final ChannelControl control;
@@ -95,6 +97,7 @@ class _ControlHeader extends StatelessWidget {
           Text(trailing!, style: text.bodySmall)
         else if (live != null)
           Text('DMX $live', style: text.bodySmall),
+        ...actions,
         if (onRelease != null)
           IconButton(
             tooltip: 'Back to default',
@@ -231,6 +234,15 @@ class PanTiltControl extends StatelessWidget {
           control: control,
           rig: rig,
           trailing: control.is16Bit ? '16-bit' : '8-bit',
+          actions: [
+            IconButton(
+              tooltip: 'Centre',
+              visualDensity: VisualDensity.compact,
+              iconSize: 18,
+              icon: const Icon(Icons.center_focus_strong),
+              onPressed: () => set(0.5, 0.5),
+            ),
+          ],
           onRelease: m.pan == null && m.tilt == null
               ? null
               : () => rig.releaseAttributes(entry.id, {
@@ -238,10 +250,10 @@ class PanTiltControl extends StatelessWidget {
                   FixtureAttribute.tilt,
                 }),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 4),
         Center(
           child: SizedBox(
-            width: 240,
+            width: 200,
             child: XyPad(
               key: Key('xy:${entry.id}'),
               x: pan,
@@ -252,7 +264,7 @@ class PanTiltControl extends StatelessWidget {
         ),
         Row(
           children: [
-            SizedBox(width: 90, child: Text('Pan ${pct(pan)}')),
+            SizedBox(width: 80, child: Text('Pan ${pct(pan)}')),
             Expanded(
               child: Slider(
                 key: Key('pan:${entry.id}'),
@@ -264,7 +276,7 @@ class PanTiltControl extends StatelessWidget {
         ),
         Row(
           children: [
-            SizedBox(width: 90, child: Text('Tilt ${pct(tilt)}')),
+            SizedBox(width: 80, child: Text('Tilt ${pct(tilt)}')),
             Expanded(
               child: Slider(
                 key: Key('tilt:${entry.id}'),
@@ -273,14 +285,6 @@ class PanTiltControl extends StatelessWidget {
               ),
             ),
           ],
-        ),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton.icon(
-            icon: const Icon(Icons.center_focus_strong),
-            label: const Text('Centre'),
-            onPressed: () => set(0.5, 0.5),
-          ),
         ),
       ],
     );
@@ -363,8 +367,8 @@ class ColorMixControl extends StatelessWidget {
                   borderRadius: BorderRadius.circular(8),
                   onTap: () => rig.setColor(entry.id, rgb, emitters: keys),
                   child: Container(
-                    width: 40,
-                    height: 40,
+                    width: 34,
+                    height: 34,
                     decoration: BoxDecoration(
                       color: rgbColor(rgb),
                       borderRadius: BorderRadius.circular(8),

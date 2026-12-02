@@ -6,7 +6,9 @@ enum ControlSection {
   intensity('Intensity'),
   position('Position'),
   color('Colour'),
-  beam('Beam'),
+  gobo('Gobos'),
+  prism('Prism'),
+  beam('Focus, zoom and frost'),
   shutter('Shutter and strobe'),
   effects('Effects and macros'),
   speed('Speed'),
@@ -260,6 +262,8 @@ class FixtureControlLayout {
         }
     }
 
+    // One button per wheel slot. Repeats (e.g. a half-colour section that
+    // shows the same filter again) go in the menu with the other ranges.
     return ChannelControl(
       kind: kind,
       section: ControlSection.tryParse(hint?.section) ?? _sectionFor(c),
@@ -273,15 +277,36 @@ class FixtureControlLayout {
               for (final cap in c.capabilities)
                 RangeOption(
                   capability: cap,
-                  label: cap.describe(profile),
-                  isSlot: cap.type == 'WheelSlot' &&
-                      cap.slotNumber != null &&
-                      cap.slotNumber == cap.slotNumber!.roundToDouble(),
+                  label: _optionLabel(profile, cap, _firstSlotRange(c, cap)),
+                  isSlot: _firstSlotRange(c, cap),
                   slotColor: _slotColor(profile, cap),
                 ),
             ],
     );
   }
+
+  /// Slot buttons show just the slot name; notes go in the menu entries.
+  static String _optionLabel(
+      FixtureProfile profile, Capability cap, bool slot) {
+    final label = cap.describe(profile);
+    final note = cap.comment;
+    if (slot && note != null && label.endsWith(' ($note)')) {
+      return label.substring(0, label.length - note.length - 3);
+    }
+    return label;
+  }
+
+  /// True for the first whole-slot range of [cap]'s slot on [c]: one
+  /// button per slot. Repeats (a half-colour section showing the same
+  /// filter again) go in the menu with the other ranges.
+  static bool _firstSlotRange(ChannelDef c, Capability cap) =>
+      cap.type == 'WheelSlot' &&
+      cap.slotNumber != null &&
+      cap.slotNumber == cap.slotNumber!.roundToDouble() &&
+      identical(
+          c.capabilities.firstWhere(
+              (x) => x.type == 'WheelSlot' && x.slotNumber == cap.slotNumber),
+          cap);
 
   static ControlSection _sectionFor(ChannelDef c) {
     switch (c.role) {
@@ -307,9 +332,9 @@ class FixtureControlLayout {
         'WheelSlot' ||
         'WheelShake' ||
         'WheelRotation' ||
-        'WheelSlotRotation' ||
-        'Prism' ||
-        'PrismRotation' ||
+        'WheelSlotRotation' =>
+          ControlSection.gobo,
+        'Prism' || 'PrismRotation' => ControlSection.prism,
         'Focus' ||
         'Zoom' ||
         'Iris' ||
@@ -332,7 +357,7 @@ class FixtureControlLayout {
     // Prism macros and the like belong with the prism.
     if (c.capabilities
         .any((x) => x.type == 'Prism' || x.type == 'PrismRotation')) {
-      return ControlSection.beam;
+      return ControlSection.prism;
     }
     return (counts.entries.toList()..sort((a, b) => b.value - a.value))
         .first

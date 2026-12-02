@@ -391,7 +391,7 @@ String? _words(String? camel) {
 ///
 /// * `control`: force a control type: `fader`, `ranges` or `wheel`.
 /// * `section`: put the control in a section: `intensity`, `position`,
-///   `color`, `beam`, `shutter`, `effects`, `speed`, `special`.
+///   `color`, `gobo`, `prism`, `beam`, `shutter`, `effects`, `speed`, `special`.
 /// * `label`: replace the channel name on the control page.
 /// * `hidden`: leave the channel off the control page.
 class ControlHint {

@@ -108,6 +108,7 @@ void main() {
     // Shutter: pick strobe, then a fader within the strobe range appears.
     final strobe = find.byKey(const Key('option:focus-1:Shutter:64'));
     await tester.ensureVisible(strobe);
+    await tester.pumpAndSettle();
     await tester.tap(strobe);
     await refresh(tester, fake);
     expect(fake.engine.frames[1]![8], inInclusiveRange(64, 95));
@@ -116,6 +117,7 @@ void main() {
     // Special functions are locked until unlocked.
     final menu = find.byKey(const Key('menu:focus-1:Special Functions'));
     await tester.ensureVisible(menu);
+    await tester.pumpAndSettle();
     expect(tester.widget<DropdownButton<RangeOption>>(menu).onChanged, isNull);
     await tester.ensureVisible(find.byKey(const Key('unlock-special')));
     await tester.pumpAndSettle();
