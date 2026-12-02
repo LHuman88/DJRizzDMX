@@ -70,6 +70,29 @@ void main() {
       expect(
           render(f, FixtureState(channels: {'Special Functions': 72}))[24], 72);
     });
+
+    test('raw 16-bit zoom writes the fine byte', () {
+      final b = render(
+          f, FixtureState(channels: {'Zoom': 0x12}, fine: {'Zoom': 0x34}));
+      expect(b.sublist(18, 20), [0x12, 0x34]);
+    });
+
+    test('a raw wheel value beats the colour snap', () {
+      final s = FixtureState(color: Rgb.red, channels: {'Color Wheel': 20});
+      expect(render(f, s)[4], 20);
+    });
+
+    test('updates can clear attributes', () {
+      final s = FixtureState(intensity: 1, pan: 1, channels: {'Zoom': 9});
+      const FixtureUpdate(
+        clear: {FixtureAttribute.pan, FixtureAttribute.channels},
+        tilt: 0,
+      ).applyTo(s);
+      expect(s.pan, isNull);
+      expect(s.tilt, 0);
+      expect(s.intensity, 1);
+      expect(s.channels, isEmpty);
+    });
   });
 
   test('Focus Hybrid 19ch is 8-bit', () {
