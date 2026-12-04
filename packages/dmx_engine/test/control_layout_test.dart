@@ -89,6 +89,35 @@ void main() {
     expect(slots.map((o) => o.capability.slotNumber).toSet(), hasLength(15));
   });
 
+  for (final profile in library.profiles) {
+    for (final wheel in profile.wheels.values) {
+      if (!wheel.slots.any((s) => s.type == 'Gobo')) continue;
+      test(
+          '${profile.displayName} ${wheel.name}: every slot has a gobo '
+          'drawing', () {
+        for (final s in wheel.slots) {
+          expect(s.gobo, isNotNull, reason: s.name ?? s.type);
+        }
+      });
+    }
+  }
+
+  test('Gobo slot buttons carry their drawing', () {
+    final l = layout(Fixtures.hydroSpot1, '22ch');
+    final slots = control(l, 'Gobo Wheel').options.where((o) => o.isSlot);
+    expect([
+      for (final o in slots) o.slotGobo
+    ], [
+      'open',
+      'ring-of-dots',
+      'triangles-scatter',
+      'waves',
+      'petals-8',
+      'dots-dense',
+      'vortex',
+    ]);
+  });
+
   test('Freedom Par Hex-4 gets a colour mixer over all six emitters', () {
     final l = layout(Fixtures.freedomParHex4, '12ch');
     final mix = control(l, 'Colour mix');
