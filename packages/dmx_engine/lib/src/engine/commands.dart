@@ -1,3 +1,6 @@
+import '../effects/effect.dart';
+import '../effects/effect_layer.dart';
+import '../fixtures/limits.dart';
 import '../fixtures/render.dart';
 
 /// Messages that change engine state. Plain immutable objects, so they can
@@ -22,6 +25,7 @@ class FixturePatchEntry {
     required this.address,
     this.invertPan = false,
     this.invertTilt = false,
+    this.limits = PanTiltLimits.none,
   });
 
   final String id;
@@ -35,6 +39,10 @@ class FixturePatchEntry {
   final bool invertPan;
   final bool invertTilt;
 
+  /// Pan/tilt soft limits for a moving head. [PanTiltLimits.none] for
+  /// fixtures that don't move or aren't limited.
+  final PanTiltLimits limits;
+
   FixturePatchEntry copyWith({
     String? label,
     String? profileKey,
@@ -43,6 +51,7 @@ class FixturePatchEntry {
     int? address,
     bool? invertPan,
     bool? invertTilt,
+    PanTiltLimits? limits,
   }) =>
       FixturePatchEntry(
         id: id,
@@ -53,6 +62,7 @@ class FixturePatchEntry {
         address: address ?? this.address,
         invertPan: invertPan ?? this.invertPan,
         invertTilt: invertTilt ?? this.invertTilt,
+        limits: limits ?? this.limits,
       );
 
   Map<String, dynamic> toJson() => {
@@ -64,6 +74,7 @@ class FixturePatchEntry {
         'address': address,
         if (invertPan) 'invertPan': true,
         if (invertTilt) 'invertTilt': true,
+        if (!limits.isNone) 'limits': limits.toJson(),
       };
 
   factory FixturePatchEntry.fromJson(Map json) => FixturePatchEntry(
@@ -75,6 +86,9 @@ class FixturePatchEntry {
         address: json['address'] as int,
         invertPan: (json['invertPan'] as bool?) ?? false,
         invertTilt: (json['invertTilt'] as bool?) ?? false,
+        limits: json['limits'] == null
+            ? PanTiltLimits.none
+            : PanTiltLimits.fromJson(json['limits'] as Map),
       );
 }
 
@@ -165,4 +179,61 @@ class SetUniverseChannel extends EngineCommand {
 
 class ClearProgrammer extends EngineCommand {
   const ClearProgrammer();
+}
+
+/// Starts (or restarts) effect [id] on [fixtureIds], in that order. Running
+/// it again with the same id replaces it.
+class StartEffect extends EngineCommand {
+  const StartEffect(
+    this.id,
+    this.fixtureIds,
+    this.spec, {
+    this.travelDeg = const {},
+    this.level = 1,
+  });
+  final String id;
+  final List<String> fixtureIds;
+  final EffectSpec spec;
+
+  /// Real pan/tilt travel per fixture, so a size in degrees comes out the
+  /// same on every model. Missing fixtures use [defaultTravelDeg].
+  final Map<String, TravelDeg> travelDeg;
+  final double level;
+}
+
+class StopEffect extends EngineCommand {
+  const StopEffect(this.id);
+  final String id;
+}
+
+class StopAllEffects extends EngineCommand {
+  const StopAllEffects();
+}
+
+/// How much of a running effect is applied, 0–1.
+class SetEffectLevel extends EngineCommand {
+  const SetEffectLevel(this.id, this.level);
+  final String id;
+  final double level;
+}
+
+/// Tempo for every effect, in beats per minute (clamped to 20–300).
+class SetTempo extends EngineCommand {
+  const SetTempo(this.bpm);
+  final double bpm;
+}
+
+/// Makes now a beat (or with [bar], the start of a bar).
+class ResyncBeat extends EngineCommand {
+  const ResyncBeat({this.bar = false});
+  final bool bar;
+}
+
+/// Sets group [groupId]'s master, which scales the intensity of
+/// [fixtureIds]. A null [level] removes it.
+class SetGroupMaster extends EngineCommand {
+  const SetGroupMaster(this.groupId, this.fixtureIds, this.level);
+  final String groupId;
+  final List<String> fixtureIds;
+  final double? level;
 }

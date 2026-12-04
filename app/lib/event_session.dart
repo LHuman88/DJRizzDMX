@@ -126,7 +126,7 @@ class EventSession extends ChangeNotifier {
       ShowEvent(
         fixtures: [for (final e in rig.patch) EventFixture(e)],
         output: rig.output,
-        venue: Venue.room(width: 10, depth: 12, height: 4),
+        venue: defaultVenue(),
       ),
     );
     fileName = null;

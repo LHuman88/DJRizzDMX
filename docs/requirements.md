@@ -1,6 +1,6 @@
 # DJRizzDMX – High-Level Requirements
 
-Draft, Nov 30, 2026; events and venue model, beat sync and AI Busk added Dec 4, 2026. The living version is the shared Claude Doc; this file is a snapshot for the repo.
+Draft, Nov 30, 2026; events and venue model added Dec 4, 2026; feet, slider step arrows and pan/tilt limits, fixture groups, beat sync and AI Busk added Dec 4, 2026. The living version is the shared Claude Doc; this file is a snapshot for the repo.
 
 ## Purpose and scope
 
@@ -117,12 +117,16 @@ The app needs seven capabilities: patch, control, program, play back, sync to mu
 | Area | Requirement | Priority |
 | --- | --- | --- |
 | Patch | Add a fixture from the built-in library, choose its DMX mode, set universe (1 or 2) + start address; warn on overlapping addresses. Two universes in v1, each mapped to its own output port (e.g. ODE Mk3 ports 1 and 2), with a DMX monitor per universe | Must |
-| Patch | Fixture groups (e.g. "Movers", "Uplights") and a visual stage layout for selecting fixtures | Must |
-| Patch | Invert/swap pan and tilt per fixture; pan/tilt soft limits so beams stay off the audience | Must |
+| Patch | Fixture groups (e.g. "Movers", "Uplights") and a visual stage layout for selecting fixtures. Groups are ordered (order drives chases, phase spread and fans), a fixture can be in many groups, starting groups are suggested from the patch, and odd/even and left/right sub-groups are one tap away (see Fixture groups and group effects) | Must |
+| Patch | Invert/swap pan and tilt per fixture; pan/tilt soft limits per moving fixture (a min and max for pan and for tilt) so beams stay off the audience, enforced on the DMX output, in scenes and in aiming (see Pan and tilt limits) | Must |
+| Patch | Curved limits: the allowed tilt range varies with the pan angle, e.g. tilt further down over the stage than over the crowd | Should (later) |
 | Live control | Programmer with attribute pickers: intensity, colour (RGB picker mapped to each fixture's emitters or colour wheel), position (XY pad), gobo, prism, focus, zoom, strobe | Must |
+| Live control | Every slider has − and + arrow buttons that step it by one unit (hold to repeat): 1% for intensity, levels and the grand master, 1 DMX value for raw channels (the coarse byte on 16-bit channels), 1° for pan and tilt and for each end of a limit | Must |
 | Live control | Grand master, blackout, flash/solo buttons, per-group masters | Must |
+| Live control | Group control: set intensity, colour and position for a whole group at once; fan movers apart by real degrees (linear or mirrored V) around their shared centre, inside each head's limits; aim a group at one point in the room | Must |
 | Live control | Busking page: group masters, colour palette and position preset buttons, effect buttons, blinder, strobe and blackout on one screen | Must |
 | Effects | Built-in effect engine: dimmer chase, colour chase, pan/tilt shapes (circle, figure-8, sweep) with speed, size, phase spread across a group | Must |
+| Effects | Group effects use the MagicQ/Titan vocabulary: waveform, cycle length in beats, size, spread per fixture (or "even" across the group), offset, wings, blocks and order (forward, reverse, centre-out, outside-in, random). Effects lock to the engine's tempo, run in the engine at the frame rate, layer latest-wins per attribute, have their own level, and can be saved to the event | Must |
 | Programming | Record scenes/presets (position, colour, gobo palettes) and cues; cue lists with fade/delay times; chases | Must |
 | Playback | Playback buttons/faders that run cue lists and chases, with HTP for intensity and LTP for everything else | Must |
 | Music sync | Tap tempo and BPM-locked chases/effects; MIDI clock input | Must |
@@ -156,15 +160,19 @@ An **event** is one gig: the rig as patched for it, the room, how to reach the D
 | Part | Contents |
 | --- | --- |
 | Header | `format: "djrizzdmx.event"`, `schemaVersion`, `savedBy` (app name and version), event id (random 128-bit), name, notes, created and modified times (UTC, ISO 8601) |
-| Fixtures | For each fixture: id, label, profile key, DMX mode, universe, start address, pan/tilt invert, and an optional venue placement (below) |
+| Fixtures | For each fixture: id, label, profile key, DMX mode, universe, start address, pan/tilt invert, optional pan/tilt limits, and an optional venue placement (below) |
 | Output | Protocol (simulator, Art-Net, sACN), node IP, universe-to-port mapping |
-| Venue | Name, units (metres only), axis convention, surfaces, zones |
+| Venue | Name, units (always metres in the file; the app shows feet), axis convention, surfaces, zones |
 | Scenes | Id, name, fade time, and per-fixture looks: intensity, colour, pan/tilt, an optional aim target in the room, raw channel values (gobo, prism, zoom, focus and so on) with fine bytes |
+| Groups | Optional. Id, name and the ordered list of member fixture ids. Members missing from the patch are skipped on load |
+| Effects | Optional. Saved group effects: id, name, the group it was made for, and the effect spec (see Fixture groups and group effects) |
 | Extensions | Anything this version doesn't recognise, kept and written back unchanged |
 
 **File format best practices**
 
 - One UTF-8 JSON file per event, extension `.djevent`, pretty-printed so it diffs and can be read by hand or by an AI. It may become a zip container later if events carry pictures (venue photos, a floor plan); the `format` tag would change with it.
+- Schema history: 1 is the first release; 2 adds optional per-fixture pan/tilt `limits`. Schema 1 files open unchanged. The bump makes an older app refuse a file with limits instead of quietly dropping them, since losing a safety limit without a word is worse than asking for an update.
+- Groups and saved effects were added without a schema bump: they are optional top-level keys, and an older app keeps unknown keys and writes them back, so nothing is lost if it saves the file.
 - Every file names its format and schema version. The app upgrades older files step by step through a chain of migrations (schema n to n+1) on open, and refuses files from a newer schema with a clear "update the app" message instead of guessing.
 - Unknown fields are kept and written back, so a file saved by a newer minor version or a plug-in doesn't lose data when an older app saves it.
 - Saves are atomic: write a temporary file, then rename it over the old one, keeping the previous version as `.bak`. A crash or full disk mid-save can never leave a half-written event.
@@ -175,7 +183,8 @@ An **event** is one gig: the rig as patched for it, the room, how to reach the D
 
 **Venue coordinate system**
 
-- Metres. Origin on the floor at a reference point, by default the front centre of the DJ booth.
+- The file and the geometry work in metres, so the format and the maths stay the same everywhere; the app shows and takes every length in feet (1 ft = 0.3048 m), converting at the screen. A metric display could later be an app setting without touching files. A new event starts as a 30 × 40 ft room, 12 ft high, with the back wall 3 ft behind the DJ.
+- Origin on the floor at a reference point, by default the front centre of the DJ booth.
 - +X is to the DJ's right when facing the room, +Y is forward from the DJ into the room, +Z is up.
 - Surfaces are flat rectangles (corner plus two edge vectors) tagged floor, wall, ceiling, stage, screen or other, so "the back wall" or "the floor" can be found by meaning. A box room (width, depth, height, distance from the DJ to the wall behind) generates floor, ceiling and four walls; any other shape can be described surface by surface.
 - Zones are boxes tagged audience, stage or keep-out (a mirror, a doorway, the head table), for future safety rules such as keeping beams out of audience eye level.
@@ -184,7 +193,7 @@ An **event** is one gig: the rig as patched for it, the room, how to reach the D
 
 | Field | Meaning |
 | --- | --- |
-| Position X, Y, Z | Where the pan and tilt axes cross, in metres |
+| Position X, Y, Z | Where the pan and tilt axes cross, entered in feet (stored in metres) |
 | Zero heading (yaw) | The venue direction the fixture's front faces, clockwise from above like a compass: 0 into the room, 90 to the DJ's right, 180 towards the DJ |
 | Mounting (pitch, roll) | Upright on the floor or a stand (0, 0), hung from a truss or T-bar (roll 180), or any custom angle (pitch tips the front up or down) |
 | Zero azimuth (pan zero) | The pan value at which the head faces the fixture's front, so a beam tilted forward travels along the zero heading |
@@ -194,6 +203,25 @@ An **event** is one gig: the rig as patched for it, the room, how to reach the D
 
 Calibration in the venue is quick: set heading and mounting from how the fixture is rigged, then nudge pan until the head faces front and tilt until the beam is square to the base, and store those as zero. With these numbers the app can turn any point in the room into pan/tilt and back, and find where a beam lands and how far it travels.
 
+**Pan and tilt limits**
+
+Each moving fixture can have soft limits that keep the head inside a safe area, typically to keep a beam out of the crowd's eyes. They are set per fixture on the Patch page, next to pan/tilt invert, because they belong to the fixture as rigged, not to a scene.
+
+- Today: one range for pan (min, max) and one for tilt (min, max), so the allowed area is a rectangle. Shown and stepped in degrees from the start of the travel, using the fixture's travel from its venue placement or the factory figure (540° pan, 270° tilt).
+- Units: the same 0–1 values as the pan and tilt controls, before the patch's pan/tilt invert, so the limits line up with what the controls show. In the file: `"limits": {"pan": [min, max], "tilt": [min, max]}` on the fixture, left out when the fixture is unlimited.
+- Enforced in the engine on every frame, whatever asks for the position: the programmer, a recalled scene, a raw value typed on the pan or tilt channel, or (later) effects and Auto Show. An axis nobody has set rests at its default and is clamped too, so a limited head never sits outside its limits.
+- The controls clamp as well, so the XY pad dot stops at the edge, and the pad shades the area the head may not enter.
+- Aiming at a point in the room only picks pan/tilt solutions inside the limits; if neither way round fits, the point counts as out of reach.
+
+Curved limits (later): for different pan angles, different tilt limits. For example, allow the beam down onto the floor while it points at the stage, but keep it above head height while it points at the dance floor. The model is ready for this:
+
+- Everything that checks limits asks one question: "what tilt range is allowed at this pan?" Today the answer is the same at every pan; a curve only changes that answer, so the renderer, the controls, the pad drawing and aiming need no changes.
+- A curve would be stored alongside the pan and tilt ranges as points, `"tiltCurve": [{"pan": p, "min": a, "max": b}, …]`, sorted by pan, with straight lines between points (and the flat tilt range outside the first and last point).
+- Clamping picks the pan first, then the tilt within the range allowed at that pan.
+- Editing: drag points on the XY pad, or add a point at the head's current position.
+- A file with a curve needs a new schema version, so an older app refuses it instead of ignoring the curve.
+- Later still, limits could be drawn in the venue instead (for example "never below 6.5 ft over the audience zone"), and turned into curves per fixture from its placement.
+
 **AI aiming (future, v2)**
 
 The goal is a designer, driven by Claude, that knows where the walls, floor and fixtures are and can point and fire fixtures to build effects. For example: put a tight gobo on the front wall, pan it across the wall and down onto the dance floor, and keep it sharp and the same size the whole way.
@@ -202,10 +230,45 @@ The goal is a designer, driven by Claude, that knows where the walls, floor and 
 - Auto zoom: from the throw distance to the hit point, set the beam angle that keeps the spot the requested size (spot diameter = 2 × distance × tan(beam angle ÷ 2)), within each fixture's zoom range (Focus Hybrid 2–24°, Hydro Spot 1 12–23°).
 - Auto focus: needs a per-fixture calibration table of focus DMX against throw distance (a few points measured in the venue, interpolated). To be added to the placement in a later schema version.
 - Hydro Beam X12 has a fixed 2° beam and focus only; Freedom Par Hex-4 has no movement, but its position and heading still let the designer know which wall it washes.
-- Paths: move along a surface at constant speed in metres per second, not in DMX units, so a sweep looks even whether the wall is near or far; split a wall-to-floor move at the corner.
-- Safety stays in charge: never aim into an audience zone below eye level (about 2 m) or into a keep-out zone, respect pan/tilt soft limits and the strobe cap, and never touch special-function channels.
+- Paths: move along a surface at constant speed (feet per second on screen, metres per second in the model), not in DMX units, so a sweep looks even whether the wall is near or far; split a wall-to-floor move at the corner.
+- Safety stays in charge: never aim into an audience zone below eye level (about 6.5 ft) or into a keep-out zone, respect pan/tilt soft limits and the strobe cap, and never touch special-function channels.
 - Claude's role: it gets a compact description of the venue, the placements and each fixture's capabilities, and returns targets, paths, gobo and colour choices and timing; the app's geometry turns those into DMX. Claude never writes raw DMX.
 - Later: camera feedback to check that beams land where the model says, and to correct calibration.
+
+## Fixture groups and group effects
+
+A **group** is an ordered list of fixtures controlled as one. Order is deliberate: chases start at the first member, a fan runs from the first member to the last, and wings mirror around the middle. A fixture can belong to many groups. The design brief is the lighting manual's "Fixture groups" and "The effect engine" sections (in the project files, `lighting-manual/lighting-design-manual.md`).
+
+**Groups page**
+
+- Groups list (drag to reorder), **New group**, **Suggest groups** (one group per model with two or more units, Movers when more than one moving model is patched, and All).
+- Members in order, drag to reorder, add and remove fixtures; one-tap odd, even, left and right sub-groups saved as new groups.
+- Control together: intensity, group master (scales intensity after effects), colour swatches (pars mix, wheel fixtures snap to the nearest slot), one XY pad for all movers, fan pan and fan tilt in degrees with a mirror (V) switch, reset group.
+- Group effects: built-in effect buttons, running effects with a level fader, edit and stop, an effect editor for every parameter, and saving an effect to the event.
+- Tempo bar: BPM with step arrows, Tap, Sync bar, Stop all FX.
+
+**Effect engine** (`packages/dmx_engine/lib/src/effects`, pure Dart, reusable by the busker screen and AI Busk)
+
+| Parameter | Meaning |
+| --- | --- |
+| Attribute | Intensity (between Low and High), Colour (through a palette, stepping or fading; empty palette is a rainbow), or Position (a shape around each head's current position) |
+| Waveform | Sine, triangle, ramp up, ramp down, square (chase; on-time is one step by default), random (sparkle) |
+| Shape | Circle, figure-8, pan sweep, tilt sweep |
+| Cycle | Length of one cycle in beats (1/4 beat to 32 beats) |
+| Size | Position: pan and tilt swing in real degrees, so mixed fixtures move the same amount |
+| Spread | Degrees each fixture (or block) lags the one before: 0 together, 180 alternate, 360 ÷ N one even wave. "Even" fits one cycle to whatever group it runs on |
+| Offset | Starting phase of the whole effect, to interlock two effects |
+| Wings, blocks, order | Mirrored parts, neighbours moving as one, and forward, reverse, centre-out, outside-in or seeded random order |
+| Level | How much of the effect is applied: intensity and colour crossfade from the programmer value, position scales the size |
+
+Rules:
+
+- Effects run inside the engine isolate on every 40 Hz frame, on a **beat clock**. Changing tempo never makes an effect jump; Tap sets the tempo and lands the beat, Sync bar makes now a downbeat. Beat detection and MIDI clock only need to feed the tempo and resync commands.
+- Layering: programmer, then effects (latest started wins per attribute), then group masters, then the grand master and blackout.
+- Starting an effect on a group replaces the group's running effect on the same attribute, so a colour effect and a movement effect run together but two colour effects don't fight.
+- Position effects respect pan/tilt limits by shrinking the shape and moving its centre inside the limits, so a circle near a limit stays a circle instead of flattening against the edge. The renderer still clamps every value as a backstop.
+- Effect specs are plain JSON with tolerant parsing (unknown keys ignored, values clamped, unknown names refused), so Claude can write them for AI Busk.
+- Built-in effects with stable ids: pulse, breathe, dimmer-chase, centre-out-chase, alternate, sparkle, rainbow, colour-chase, circle, figure-8, pan-sweep, tilt-sweep.
 
 ## Beat sync, now playing and AI Busk
 
@@ -273,6 +336,8 @@ The show must never stop because of the software: output keeps running at a stea
 
 - First-run wizard: pick interface, add fixtures by model, auto-assign addresses, print a patch sheet showing each fixture's DMX address and mode.
 - Dark theme, high-contrast and readable in a dark venue; touch targets at least 44 pt.
+- Lengths in feet throughout (room size, fixture positions).
+- Every slider has −/+ arrows for exact one-step moves without dragging; hold an arrow to repeat.
 - Every fader and button MIDI-learnable.
 
 **Engineering practice**

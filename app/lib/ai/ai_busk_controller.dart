@@ -100,7 +100,7 @@ class AiBuskController extends ChangeNotifier {
   Future<void> start() async {
     if (running) return;
     await _loadCache();
-    busRig = BuskRig.byModel(rig.resolvedPatch());
+    busRig = _buildRig();
     _updateLive();
     running = true;
     final song = music.nowPlaying;
@@ -113,6 +113,27 @@ class AiBuskController extends ChangeNotifier {
     _lastTick = _clock.elapsed;
     _ticker = Timer.periodic(const Duration(milliseconds: 25), (_) => _tick());
     notifyListeners();
+  }
+
+  /// The operator's fixture groups, plus one group per model for any
+  /// fixture that is in no group, so every fixture gets a look.
+  BuskRig _buildRig() {
+    final patch = rig.resolvedPatch();
+    final groups = <BuskGroup>[
+      for (final g in rig.groups)
+        if (g.fixtureIds.isNotEmpty)
+          BuskGroup(id: g.id, label: g.name, fixtureIds: List.of(g.fixtureIds)),
+    ];
+    final grouped = {for (final g in groups) ...g.fixtureIds};
+    final rest = Patch([
+      for (final f in patch.fixtures)
+        if (!grouped.contains(f.id)) f,
+    ]);
+    final ids = {for (final g in groups) g.id};
+    for (final g in BuskRig.byModel(rest).groups) {
+      if (!ids.contains(g.id)) groups.add(g);
+    }
+    return BuskRig(groups, patch.fixtures);
   }
 
   void stop() {

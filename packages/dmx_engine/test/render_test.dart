@@ -151,6 +151,23 @@ void main() {
     });
   });
 
+  group('Hydro Beam X12', () {
+    test('focus starts at 100% in both modes', () {
+      final b14 =
+          render(patch(Fixtures.hydroBeamX12, '14ch', 1), FixtureState());
+      expect(b14[10], 255); // Focus
+      final b18 =
+          render(patch(Fixtures.hydroBeamX12, '18ch', 1), FixtureState());
+      expect(b18.sublist(13, 15), [255, 255]); // Focus, Focus fine
+    });
+
+    test('a focus set by hand still wins over the default', () {
+      final b = render(patch(Fixtures.hydroBeamX12, '14ch', 1),
+          FixtureState()..channels['Focus'] = 40);
+      expect(b[10], 40);
+    });
+  });
+
   group('ShowState rendering', () {
     test('blackout zeroes intensity but holds position', () {
       final state = ShowState(

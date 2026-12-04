@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../rig_controller.dart';
 import '../widgets/gobo_icon.dart';
+import '../widgets/step_slider.dart';
 import '../widgets/xy_pad.dart';
 
 Color rgbColor(Rgb c) => Color.from(alpha: 1, red: c.r, green: c.g, blue: c.b);
@@ -148,9 +149,10 @@ class FaderControl extends StatelessWidget {
                     FixtureAttribute.intensity,
                   }),
           ),
-          Slider(
-            key: Key('fader:${entry.id}:${ch.key}'),
+          StepSlider(
+            id: 'fader:${entry.id}:${ch.key}',
             value: v,
+            step: 0.01,
             onChanged: enabled ? (x) => rig.setIntensity(entry.id, x) : null,
           ),
         ],
@@ -181,10 +183,12 @@ class FaderControl extends StatelessWidget {
               ? () => rig.releaseChannels(entry.id, [ch.key])
               : null,
         ),
-        Slider(
-          key: Key('fader:${entry.id}:${ch.key}'),
+        StepSlider(
+          id: 'fader:${entry.id}:${ch.key}',
           value: value.toDouble().clamp(0, max.toDouble()),
           max: max.toDouble(),
+          // One DMX step: the coarse byte on 16-bit channels.
+          step: control.is16Bit ? 256 : 1,
           onChanged: enabled
               ? (x) {
                   final v = x.round();
@@ -224,8 +228,10 @@ class PanTiltControl extends StatelessWidget {
     final m = rig.manual(entry.id);
     final pan = m.pan ?? control.channels[0].defaultValue / 255;
     final tilt = m.tilt ?? control.channels[1].defaultValue / 255;
+    final travel = rig.travelDeg(entry);
     void set(double p, double t) => rig.setPanTilt(entry.id, p, t);
-    String pct(double v) => '${(v * 100).toStringAsFixed(1)}%';
+    String deg(double v, double range) => '${(v * range).toStringAsFixed(1)}°';
+    final limited = !entry.limits.isNone;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -234,7 +240,9 @@ class PanTiltControl extends StatelessWidget {
           entry: entry,
           control: control,
           rig: rig,
-          trailing: control.is16Bit ? '16-bit' : '8-bit',
+          trailing:
+              '${control.is16Bit ? '16-bit' : '8-bit'}'
+              '${limited ? ' · limited' : ''}',
           actions: [
             IconButton(
               tooltip: 'Centre',
@@ -259,17 +267,19 @@ class PanTiltControl extends StatelessWidget {
               key: Key('xy:${entry.id}'),
               x: pan,
               y: tilt,
+              limits: entry.limits,
               onChanged: set,
             ),
           ),
         ),
         Row(
           children: [
-            SizedBox(width: 80, child: Text('Pan ${pct(pan)}')),
+            SizedBox(width: 88, child: Text('Pan ${deg(pan, travel.pan)}')),
             Expanded(
-              child: Slider(
-                key: Key('pan:${entry.id}'),
+              child: StepSlider(
+                id: 'pan:${entry.id}',
                 value: pan,
+                step: 1 / travel.pan,
                 onChanged: (v) => set(v, tilt),
               ),
             ),
@@ -277,15 +287,21 @@ class PanTiltControl extends StatelessWidget {
         ),
         Row(
           children: [
-            SizedBox(width: 80, child: Text('Tilt ${pct(tilt)}')),
+            SizedBox(width: 88, child: Text('Tilt ${deg(tilt, travel.tilt)}')),
             Expanded(
-              child: Slider(
-                key: Key('tilt:${entry.id}'),
+              child: StepSlider(
+                id: 'tilt:${entry.id}',
                 value: tilt,
+                step: 1 / travel.tilt,
                 onChanged: (v) => set(pan, v),
               ),
             ),
           ],
+        ),
+        Text(
+          'Arrows move 1°. Degrees count from the start of the travel '
+          '(${travel.pan.round()}° pan, ${travel.tilt.round()}° tilt).',
+          style: Theme.of(context).textTheme.bodySmall,
         ),
       ],
     );
@@ -394,9 +410,10 @@ class ColorMixControl extends StatelessWidget {
                 child: Text('Level ${((m.intensity ?? 0) * 100).round()}%'),
               ),
               Expanded(
-                child: Slider(
-                  key: Key('level:${entry.id}'),
+                child: StepSlider(
+                  id: 'level:${entry.id}',
                   value: m.intensity ?? 0,
+                  step: 0.01,
                   onChanged: (v) => rig.setIntensity(entry.id, v),
                 ),
               ),
@@ -420,8 +437,9 @@ class ColorMixControl extends StatelessWidget {
                     activeTrackColor: _emitterColors[ch.color],
                     thumbColor: _emitterColors[ch.color],
                   ),
-                  child: Slider(
-                    key: Key('emitter:${entry.id}:${ch.key}'),
+                  child: StepSlider(
+                    id: 'emitter:${entry.id}:${ch.key}',
+                    step: 1,
                     value:
                         (m.raw[ch.key] ??
                                 rig.liveValue(entry, control.offsets[i]) ??
@@ -534,8 +552,9 @@ class RangeControl extends StatelessWidget {
           Row(
             children: [
               Expanded(
-                child: Slider(
-                  key: Key('within:${entry.id}:${ch.key}'),
+                child: StepSlider(
+                  id: 'within:${entry.id}:${ch.key}',
+                  step: 1,
                   value: v.toDouble().clamp(
                     selected.start.toDouble(),
                     selected.end.toDouble(),

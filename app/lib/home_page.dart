@@ -10,6 +10,7 @@ import 'event_session.dart';
 import 'music/music_controller.dart';
 import 'pages/control_page.dart';
 import 'pages/event_page.dart';
+import 'pages/groups_page.dart';
 import 'pages/music_page.dart';
 import 'pages/output_page.dart';
 import 'pages/patch_page.dart';
@@ -17,7 +18,7 @@ import 'pages/venue_page.dart';
 import 'rig_controller.dart';
 import 'settings/app_settings.dart';
 
-/// App shell: control, patch, venue, event and output pages, with blackout always
+/// App shell: control, groups, patch, venue, music, event and output pages, with blackout always
 /// in reach.
 class HomePage extends StatefulWidget {
   const HomePage({
@@ -44,6 +45,7 @@ class _HomePageState extends State<HomePage> {
   AppSettings? _settings;
   MusicController? _music;
   AiBuskController? _aiBusk;
+  StreamSubscription<BeatEvent>? _beatSub;
   late final AppLifecycleListener _lifecycle;
 
   /// The event session, once the engine is up. For tests.
@@ -59,6 +61,7 @@ class _HomePageState extends State<HomePage> {
 
   static const _destinations = [
     (Icons.tune, 'Control'),
+    (Icons.workspaces_outline, 'Groups'),
     (Icons.cable, 'Patch'),
     (Icons.map_outlined, 'Venue'),
     (Icons.graphic_eq, 'Music'),
@@ -133,6 +136,13 @@ class _HomePageState extends State<HomePage> {
         _music = music;
         _aiBusk = aiBusk;
       });
+      // Live beat detection drives the effect engine's tempo: BPM when it
+      // moves, and the bar on confident downbeats.
+      _beatSub = music.beats.listen((b) {
+        if (!music.isLocked) return;
+        if ((music.bpm - rig.bpm).abs() > 0.5) rig.setTempo(music.bpm);
+        if (b.isDownbeat) rig.resyncBeat(bar: true);
+      });
       // Audio and song watching start after the UI is up; a missing
       // microphone or permission never blocks the show.
       unawaited(music.start());
@@ -148,6 +158,7 @@ class _HomePageState extends State<HomePage> {
   @override
   void dispose() {
     _lifecycle.dispose();
+    _beatSub?.cancel();
     _aiBusk?.stop();
     _aiBusk?.dispose();
     _music?.dispose();
@@ -185,10 +196,11 @@ class _HomePageState extends State<HomePage> {
         selectedId: _selectedId,
         onSelect: (id) => setState(() => _selectedId = id),
       ),
-      1 => PatchPage(key: ValueKey(rig.eventId), rig: rig),
-      2 => VenuePage(rig: rig),
-      3 => MusicPage(music: music, busk: aiBusk, settings: settings),
-      4 => EventPage(rig: rig, session: session),
+      1 => GroupsPage(key: ValueKey('groups:${rig.eventId}'), rig: rig),
+      2 => PatchPage(key: ValueKey(rig.eventId), rig: rig),
+      3 => VenuePage(rig: rig),
+      4 => MusicPage(music: music, busk: aiBusk, settings: settings),
+      5 => EventPage(rig: rig, session: session),
       _ => OutputPage(rig: rig, highlightId: _selectedId),
     };
     return LayoutBuilder(

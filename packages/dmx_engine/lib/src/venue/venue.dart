@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import '../fixtures/limits.dart';
 import 'geometry.dart';
 
 /// What a venue surface is, so aiming can pick "the back wall" or "the
@@ -219,6 +220,36 @@ class Venue {
     );
   }
 
+  /// Named points to aim a test beam at: the centre of the floor, ceiling
+  /// and each wall, then the four upper corners of a box room. Surfaces the
+  /// venue lacks are left out, and corners need a [Venue.room] box.
+  List<AimPoint> get aimTestPoints {
+    final points = <AimPoint>[];
+    for (final (sid, label) in const [
+      ('floor', 'Floor center'),
+      ('ceiling', 'Ceiling center'),
+      ('wall-front', 'Front wall center'),
+      ('wall-back', 'Back wall center'),
+      ('wall-left', 'Left wall center'),
+      ('wall-right', 'Right wall center'),
+    ]) {
+      if (surface(sid) case final s?) {
+        points.add(AimPoint(sid, label, s.centre));
+      }
+    }
+    if (roomSize case final r?) {
+      final x0 = -r.width / 2, x1 = r.width / 2;
+      final y0 = -r.behindDj, y1 = r.depth - r.behindDj;
+      points.addAll([
+        AimPoint('corner-fl', 'FL upper corner', Vec3(x0, y1, r.height)),
+        AimPoint('corner-fr', 'FR upper corner', Vec3(x1, y1, r.height)),
+        AimPoint('corner-bl', 'BL upper corner', Vec3(x0, y0, r.height)),
+        AimPoint('corner-br', 'BR upper corner', Vec3(x1, y0, r.height)),
+      ]);
+    }
+    return points;
+  }
+
   VenueSurface? surface(String id) {
     for (final s in surfaces) {
       if (s.id == id) return s;
@@ -274,6 +305,16 @@ class Venue {
       ],
     );
   }
+}
+
+/// A named place in the venue to aim at, such as a wall's centre or an
+/// upper corner. Front is the wall the DJ faces; left and right are as the
+/// DJ sees them.
+class AimPoint {
+  const AimPoint(this.id, this.label, this.point);
+  final String id;
+  final String label;
+  final Vec3 point;
 }
 
 /// A pan/tilt pair in the engine's normalised 0–1 units (0.5 is the middle
@@ -337,7 +378,13 @@ class FixturePlacement {
   /// reach. Moving heads can reach most points two ways (pan one way and
   /// tilt forward, or pan 180° round and tilt back); this picks the one
   /// closest to [from], or to the middle of the range if [from] is null.
-  PanTilt? aimAt(Vec3 target, {PanTilt? from}) {
+  /// Positions outside [limits] are never picked; if no solution is inside
+  /// them the target counts as out of reach.
+  PanTilt? aimAt(
+    Vec3 target, {
+    PanTilt? from,
+    PanTiltLimits limits = PanTiltLimits.none,
+  }) {
     final rel = target - position;
     if (rel.length < 1e-9) return null;
     final local = orientation.toFixture(rel.normalized);
@@ -354,7 +401,8 @@ class FixturePlacement {
         final tilt = _tiltNorm(t);
         const eps = 1e-9;
         if (pan >= -eps && pan <= 1 + eps && tilt >= -eps && tilt <= 1 + eps) {
-          candidates.add((pan: pan.clamp(0, 1), tilt: tilt.clamp(0, 1)));
+          final c = (pan: pan.clamp(0.0, 1.0), tilt: tilt.clamp(0.0, 1.0));
+          if (limits.contains(c.pan, c.tilt, eps: 1e-6)) candidates.add(c);
         }
       }
     }
