@@ -220,6 +220,36 @@ class Venue {
     );
   }
 
+  /// Named points to aim a test beam at: the centre of the floor, ceiling
+  /// and each wall, then the four upper corners of a box room. Surfaces the
+  /// venue lacks are left out, and corners need a [Venue.room] box.
+  List<AimPoint> get aimTestPoints {
+    final points = <AimPoint>[];
+    for (final (sid, label) in const [
+      ('floor', 'Floor center'),
+      ('ceiling', 'Ceiling center'),
+      ('wall-front', 'Front wall center'),
+      ('wall-back', 'Back wall center'),
+      ('wall-left', 'Left wall center'),
+      ('wall-right', 'Right wall center'),
+    ]) {
+      if (surface(sid) case final s?) {
+        points.add(AimPoint(sid, label, s.centre));
+      }
+    }
+    if (roomSize case final r?) {
+      final x0 = -r.width / 2, x1 = r.width / 2;
+      final y0 = -r.behindDj, y1 = r.depth - r.behindDj;
+      points.addAll([
+        AimPoint('corner-fl', 'FL upper corner', Vec3(x0, y1, r.height)),
+        AimPoint('corner-fr', 'FR upper corner', Vec3(x1, y1, r.height)),
+        AimPoint('corner-bl', 'BL upper corner', Vec3(x0, y0, r.height)),
+        AimPoint('corner-br', 'BR upper corner', Vec3(x1, y0, r.height)),
+      ]);
+    }
+    return points;
+  }
+
   VenueSurface? surface(String id) {
     for (final s in surfaces) {
       if (s.id == id) return s;
@@ -275,6 +305,16 @@ class Venue {
       ],
     );
   }
+}
+
+/// A named place in the venue to aim at, such as a wall's centre or an
+/// upper corner. Front is the wall the DJ faces; left and right are as the
+/// DJ sees them.
+class AimPoint {
+  const AimPoint(this.id, this.label, this.point);
+  final String id;
+  final String label;
+  final Vec3 point;
 }
 
 /// A pan/tilt pair in the engine's normalised 0–1 units (0.5 is the middle
