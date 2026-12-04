@@ -4,6 +4,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:djrizzdmx/ai/ai_busk_controller.dart';
+import 'package:djrizzdmx/home_page.dart';
 import 'package:djrizzdmx/music/audio_input.dart';
 import 'package:djrizzdmx/music/music_controller.dart';
 import 'package:djrizzdmx/rig_controller.dart';
@@ -252,4 +253,34 @@ void main() {
       expect(find.text('Start'), findsOneWidget);
     });
   }
+
+  testWidgets('live beats drive the busk tempo bar', (tester) async {
+    final fake = await pumpApp(tester);
+    final dynamic home = tester.state(find.byType(HomePage));
+    final music = home.music as MusicController;
+    final samples = kicks(126, 12);
+    for (var i = 0; i < samples.length; i += 960) {
+      music.feed(
+        Float64List.sublistView(samples, i, min(samples.length, i + 960)),
+      );
+    }
+    await tester.pump();
+    expect(music.isLocked, isFalse); // Not listening to a real source.
+    // Pretend the source is on: the tracker is locked, so beats now set
+    // the engine tempo.
+    music.source = AudioSourceKind.input;
+    final more = kicks(126, 3);
+    for (var i = 0; i < more.length; i += 960) {
+      music.feed(Float64List.sublistView(more, i, min(more.length, i + 960)));
+    }
+    await tester.pump();
+    expect(music.isLocked, isTrue);
+    expect((home.rig as RigController).bpm, closeTo(126, 2));
+    expect(fake.sent.whereType<SetTempo>(), isNotEmpty);
+    expect(home.busk.audioTempo, isTrue);
+    await tester.tap(find.byKey(const Key('nav:Busk')));
+    await tester.pump();
+    expect(find.text('BPM · audio'), findsOneWidget);
+    music.source = AudioSourceKind.off;
+  });
 }

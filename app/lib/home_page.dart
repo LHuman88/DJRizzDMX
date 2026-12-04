@@ -59,6 +59,10 @@ class _HomePageState extends State<HomePage> {
   @visibleForTesting
   RigController? get rig => _rig;
 
+  /// Beat detection and now playing, once the engine is up. For tests.
+  @visibleForTesting
+  MusicController? get music => _music;
+
   /// The busk screen's state, once the engine is up. For tests.
   @visibleForTesting
   BuskController? get busk => _busk;
@@ -154,6 +158,10 @@ class _HomePageState extends State<HomePage> {
         if ((music.bpm - rig.bpm).abs() > 0.5) rig.setTempo(music.bpm);
         if (b.isDownbeat) rig.resyncBeat(bar: true);
       });
+      // The busk screen's tempo bar shows when audio is in charge.
+      music.addListener(
+        () => busk.setAudioTempo(music.isLocked && !busk.locked),
+      );
       // Audio and song watching start after the UI is up; a missing
       // microphone or permission never blocks the show.
       unawaited(music.start());

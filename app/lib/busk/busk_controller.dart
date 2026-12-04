@@ -327,6 +327,16 @@ class BuskController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// True while live beat detection is driving the tempo; the tempo bar
+  /// shows "audio" instead of "tap".
+  bool audioTempo = false;
+
+  void setAudioTempo(bool on) {
+    if (on == audioTempo) return;
+    audioTempo = on;
+    notifyListeners();
+  }
+
   /// A beat now (beat detection can call this): snaps to the nearest beat.
   void beat() => rig.resyncBeat();
 
