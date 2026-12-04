@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../rig_controller.dart';
 import '../widgets/dmx_monitor.dart';
+import '../widgets/step_slider.dart';
 
 /// Where DMX goes, the grand master, and both universes live.
 class OutputPage extends StatefulWidget {
@@ -85,9 +86,10 @@ class _OutputPageState extends State<OutputPage> {
         'Grand master ${(rig.master * 100).round()}%',
         style: text.titleMedium,
       ),
-      Slider(
-        key: const Key('master'),
+      StepSlider(
+        id: 'master',
         value: rig.master,
+        step: 0.01,
         onChanged: rig.setMaster,
       ),
     ];

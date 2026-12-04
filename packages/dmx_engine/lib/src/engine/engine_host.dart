@@ -68,6 +68,9 @@ class EngineSnapshot {
     required this.meanLateMicros,
     required this.maxLateMicros,
     required this.skipped,
+    this.beat = 0,
+    this.bpm = 120,
+    this.runningEffects = const [],
   });
 
   final Map<int, Uint8List> frames;
@@ -76,6 +79,13 @@ class EngineSnapshot {
   final int meanLateMicros;
   final int maxLateMicros;
   final int skipped;
+
+  /// The engine's beat clock: beats elapsed, and tempo.
+  final double beat;
+  final double bpm;
+
+  /// Ids of the effects running now, in start order.
+  final List<String> runningEffects;
 }
 
 class OutputStatus {
@@ -175,6 +185,9 @@ class EngineHost implements EngineConnection {
         meanLateMicros: s.mean.inMicroseconds,
         maxLateMicros: s.max.inMicroseconds,
         skipped: s.skipped,
+        beat: engine.state.effects.beat,
+        bpm: engine.state.effects.bpm,
+        runningEffects: engine.state.effects.running.keys.toList(),
       ));
     });
     await for (final message in inbox) {

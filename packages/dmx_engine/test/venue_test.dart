@@ -142,6 +142,46 @@ void main() {
       expect(down.point, closeVec(const Vec3(1, 1, 0)));
     });
 
+    test('aim test points: surface centres and upper corners', () {
+      final points = {for (final a in venue.aimTestPoints) a.id: a.point};
+      expect(points.keys, [
+        'floor',
+        'ceiling',
+        'wall-front',
+        'wall-back',
+        'wall-left',
+        'wall-right',
+        'corner-fl',
+        'corner-fr',
+        'corner-bl',
+        'corner-br',
+      ]);
+      expect(points['ceiling'], closeVec(const Vec3(0, 5, 4)));
+      expect(points['wall-front'], closeVec(const Vec3(0, 11, 2)));
+      expect(points['wall-back'], closeVec(const Vec3(0, -1, 2)));
+      expect(points['wall-left'], closeVec(const Vec3(-5, 5, 2)));
+      expect(points['wall-right'], closeVec(const Vec3(5, 5, 2)));
+      expect(points['corner-fl'], closeVec(const Vec3(-5, 11, 4)));
+      expect(points['corner-fr'], closeVec(const Vec3(5, 11, 4)));
+      expect(points['corner-bl'], closeVec(const Vec3(-5, -1, 4)));
+      expect(points['corner-br'], closeVec(const Vec3(5, -1, 4)));
+    });
+
+    test('a stand-mounted mover can hit every aim test point', () {
+      const mover = FixturePlacement(position: Vec3(0, 2, 1.5));
+      for (final a in venue.aimTestPoints) {
+        final aim = mover.aimAt(a.point);
+        expect(aim, isNotNull, reason: a.label);
+        final hit = mover.hit(venue, aim!.pan, aim.tilt)!;
+        expect(hit.point, closeVec(a.point, 1e-6), reason: a.label);
+      }
+    });
+
+    test('venues without a box shape skip the corners', () {
+      final open = Venue(surfaces: [venue.surface('floor')!]);
+      expect([for (final a in open.aimTestPoints) a.id], ['floor']);
+    });
+
     test('a beam aimed at the front wall lands where it was aimed', () {
       const mover = FixturePlacement(
           position: Vec3(-1, 0, 2.2), orientation: FixtureOrientation.hung());

@@ -4,14 +4,7 @@ import 'package:dmx_engine/dmx_engine.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../rig_controller.dart';
-
-/// Factory pan/tilt travel for the target fixtures (Focus Hybrid and Hydro
-/// Spot 1 can be switched to 630° pan in their menus).
-const _defaultRanges = {
-  Fixtures.focusHybrid: (540.0, 270.0),
-  Fixtures.hydroSpot1: (540.0, 270.0),
-  Fixtures.hydroBeamX12: (540.0, 270.0),
-};
+import '../units.dart';
 
 /// The venue: room size, a top-down plan, and where each fixture sits and
 /// which way it faces. This is the groundwork for aiming beams at places in
@@ -29,7 +22,7 @@ class VenuePage extends StatelessWidget {
       Text('Room', style: text.titleMedium),
       const SizedBox(height: 4),
       const Text(
-        'Metres. The origin is on the floor at the front centre of the DJ '
+        'Feet. The origin is on the floor at the front centre of the DJ '
         'booth: X is to the DJ\'s right, Y is forward into the room, Z is up.',
       ),
       const SizedBox(height: 8),
@@ -41,18 +34,19 @@ class VenuePage extends StatelessWidget {
           runSpacing: 8,
           children: [
             for (final (key, label, value) in [
-              ('width', 'Width', size.width),
-              ('depth', 'Depth', size.depth),
-              ('height', 'Height', size.height),
-              ('behind', 'Back wall behind DJ', size.behindDj),
+              ('width', 'Width ($lengthUnit)', size.width),
+              ('depth', 'Depth ($lengthUnit)', size.depth),
+              ('height', 'Height ($lengthUnit)', size.height),
+              ('behind', 'Back wall behind DJ ($lengthUnit)', size.behindDj),
             ])
               SizedBox(
                 width: 150,
                 child: NumberField(
                   key: Key('room-$key'),
                   label: label,
-                  value: value,
-                  onChanged: (v) {
+                  value: toFeet(value),
+                  onChanged: (ft) {
+                    final v = fromFeet(ft);
                     if (v <= 0 && key != 'behind') return;
                     final s = rig.venue.roomSize!;
                     rig.setVenue(
@@ -134,11 +128,11 @@ class _PlacementCard extends StatelessWidget {
       rig.modeOf(entry).slots.any((s) => s?.channel.role == ChannelRole.pan);
 
   FixturePlacement _default() {
-    final (pan, tilt) = _defaultRanges[entry.profileKey] ?? (540.0, 270.0);
+    final t = defaultTravel[entry.profileKey] ?? (pan: 540.0, tilt: 270.0);
     return FixturePlacement(
-      position: const Vec3(0, 0, 2),
-      panRangeDeg: pan,
-      tiltRangeDeg: tilt,
+      position: Vec3(0, 0, fromFeet(6)),
+      panRangeDeg: t.pan,
+      tiltRangeDeg: t.tilt,
     );
   }
 
@@ -199,17 +193,22 @@ class _PlacementCard extends StatelessWidget {
                 runSpacing: 8,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  num('x', 'X (m)', p.position.x, (v) {
+                  num('x', 'X ($lengthUnit)', toFeet(p.position.x), (ft) {
+                    final v = fromFeet(ft);
                     set(
                       p.copyWith(position: Vec3(v, p.position.y, p.position.z)),
                     );
                   }),
-                  num('y', 'Y (m)', p.position.y, (v) {
+                  num('y', 'Y ($lengthUnit)', toFeet(p.position.y), (ft) {
+                    final v = fromFeet(ft);
                     set(
                       p.copyWith(position: Vec3(p.position.x, v, p.position.z)),
                     );
                   }),
-                  num('z', 'Z height (m)', p.position.z, (v) {
+                  num('z', 'Z height ($lengthUnit)', toFeet(p.position.z), (
+                    ft,
+                  ) {
+                    final v = fromFeet(ft);
                     set(
                       p.copyWith(position: Vec3(p.position.x, p.position.y, v)),
                     );
@@ -327,29 +326,23 @@ class _PlacementCard extends StatelessWidget {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     const Text('Aim test:'),
-                    for (final (sid, label) in const [
-                      ('floor', 'Floor centre'),
-                      ('wall-front', 'Front wall'),
-                      ('wall-left', 'Left wall'),
-                      ('wall-right', 'Right wall'),
-                    ])
-                      if (rig.venue.surface(sid) case final s?)
-                        OutlinedButton(
-                          key: Key('aim:$id:$sid'),
-                          onPressed: () {
-                            if (!rig.aimAt(id, s.centre)) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    '${entry.label} cannot reach '
-                                    'the ${label.toLowerCase()}',
-                                  ),
+                    for (final a in rig.venue.aimTestPoints)
+                      OutlinedButton(
+                        key: Key('aim:$id:${a.id}'),
+                        onPressed: () {
+                          if (!rig.aimAt(id, a.point)) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  '${entry.label} cannot reach '
+                                  '${a.label} within its travel and limits',
                                 ),
-                              );
-                            }
-                          },
-                          child: Text(label),
-                        ),
+                              ),
+                            );
+                          }
+                        },
+                        child: Text(a.label),
+                      ),
                   ],
                 ),
               ],
@@ -436,7 +429,7 @@ class _PlanPainter extends CustomPainter {
       for (final e in rig.patch)
         if (rig.placement(e.id) case final p?) (e, p),
     ];
-    // Bounds in venue metres.
+    // Bounds in venue metres (the model's unit; only labels are in feet).
     var minX = -5.0, maxX = 5.0, minY = -1.0, maxY = 11.0;
     if (floor != null) {
       minX = floor.origin.x;
