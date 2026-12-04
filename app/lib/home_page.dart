@@ -6,12 +6,13 @@ import 'package:material_ui/material_ui.dart';
 import 'event_session.dart';
 import 'pages/control_page.dart';
 import 'pages/event_page.dart';
+import 'pages/groups_page.dart';
 import 'pages/output_page.dart';
 import 'pages/patch_page.dart';
 import 'pages/venue_page.dart';
 import 'rig_controller.dart';
 
-/// App shell: control, patch, venue, event and output pages, with blackout always
+/// App shell: control, groups, patch, venue, event and output pages, with blackout always
 /// in reach.
 class HomePage extends StatefulWidget {
   const HomePage({super.key, required this.connect, this.openStore});
@@ -41,6 +42,7 @@ class _HomePageState extends State<HomePage> {
 
   static const _destinations = [
     (Icons.tune, 'Control'),
+    (Icons.workspaces_outline, 'Groups'),
     (Icons.cable, 'Patch'),
     (Icons.map_outlined, 'Venue'),
     (Icons.event_note, 'Event'),
@@ -127,9 +129,10 @@ class _HomePageState extends State<HomePage> {
         selectedId: _selectedId,
         onSelect: (id) => setState(() => _selectedId = id),
       ),
-      1 => PatchPage(key: ValueKey(rig.eventId), rig: rig),
-      2 => VenuePage(rig: rig),
-      3 => EventPage(rig: rig, session: session),
+      1 => GroupsPage(key: ValueKey('groups:${rig.eventId}'), rig: rig),
+      2 => PatchPage(key: ValueKey(rig.eventId), rig: rig),
+      3 => VenuePage(rig: rig),
+      4 => EventPage(rig: rig, session: session),
       _ => OutputPage(rig: rig, highlightId: _selectedId),
     };
     return LayoutBuilder(

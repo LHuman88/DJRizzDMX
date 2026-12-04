@@ -33,6 +33,23 @@ ShowEvent sampleEvent() => ShowEvent(
           ),
         }),
       ],
+      groups: const [
+        FixtureGroup(
+            id: 'movers',
+            name: 'Movers',
+            fixtureIds: ['focus-1', 'spot-1', 'beam-1']),
+      ],
+      effects: const [
+        EffectPreset(
+          id: 'e1',
+          name: 'Slow circle',
+          groupId: 'movers',
+          spec: EffectSpec(
+              attribute: EffectAttribute.position,
+              cycleBeats: 16,
+              spreadDeg: 120),
+        ),
+      ],
     );
 
 void main() {
@@ -62,8 +79,23 @@ void main() {
     expect(focus.aimTarget, const Vec3(0, 10, 0));
     expect(focus.channels, {'Static Gobo Wheel': 40, 'Zoom': 120});
     expect(focus.fine, {'Zoom': 7});
+    expect(back.groups.single.fixtureIds, ['focus-1', 'spot-1', 'beam-1']);
+    expect(back.effects.single.groupId, 'movers');
+    expect(back.effects.single.spec.spreadDeg, 120);
     // Stable: encoding the decoded event gives the same file.
     expect(codec.encode(back), text);
+  });
+
+  test('groups skip members that are not in the patch', () {
+    final json = codec.toJson(sampleEvent());
+    (json['groups'] as List).first['fixtures'] = ['beam-1', 'gone', 'par-1'];
+    expect(codec.fromJson(json).groups.single.fixtureIds, ['beam-1', 'par-1']);
+  });
+
+  test('an event without groups has no groups key', () {
+    final json = codec.toJson(ShowEvent());
+    expect(json.containsKey('groups'), isFalse);
+    expect(codec.fromJson(json).groups, isEmpty);
   });
 
   test('writes a self-describing header', () {
