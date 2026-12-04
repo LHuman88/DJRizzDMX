@@ -121,7 +121,7 @@ The app needs seven capabilities: patch, control, program, play back, sync to mu
 | Patch | Invert/swap pan and tilt per fixture; pan/tilt soft limits so beams stay off the audience | Must |
 | Live control | Programmer with attribute pickers: intensity, colour (RGB picker mapped to each fixture's emitters or colour wheel), position (XY pad), gobo, prism, focus, zoom, strobe | Must |
 | Live control | Grand master, blackout, flash/solo buttons, per-group masters | Must |
-| Live control | Busking page: group masters, colour palette and position preset buttons, effect buttons, blinder, strobe and blackout on one screen | Must |
+| Live control | Busker screen for a large touch screen: group masters, colour palette and position preset buttons, effect buttons, blinder, strobe and blackout on one screen (see [Busker screen](#busker-screen)) | Must |
 | Effects | Built-in effect engine: dimmer chase, colour chase, pan/tilt shapes (circle, figure-8, sweep) with speed, size, phase spread across a group | Must |
 | Programming | Record scenes/presets (position, colour, gobo palettes) and cues; cue lists with fade/delay times; chases | Must |
 | Playback | Playback buttons/faders that run cue lists and chases, with HTP for intensity and LTP for everything else | Must |
@@ -144,6 +144,41 @@ The app needs seven capabilities: patch, control, program, play back, sync to mu
 | AI aiming | An AI designer that knows the room and the rig, points and fires fixtures at walls and the floor, and adjusts zoom and focus to keep gobos tight as beams move | Could (v2) |
 | Licensing | No subscription or online licence check needed to perform; works fully offline (online features such as music recognition are optional extras) | Must |
 | Later | Per-track scripted shows from analysed audio files; Serato/Engine/rekordbox integrations; LLM "describe the vibe" assistant; camera feedback with Claude, in this order: (1) setup check, flashing each fixture to confirm its address, wiring and DMX mode; (2) auto-calibration of fixture positions and pan/tilt mapping; (3) live critique and adjustment of looks, e.g. too dark, or beams in the crowd's eyes | Could (v2) |
+
+## Busker screen
+
+The Busk page is the live-show screen: everything needed to run a set without leaving it, sized for a 15–27" touch screen used standing in the dark, often with one hand on the DJ mixer. It follows the layout in section 9 of the lighting design manual (project files, `lighting-manual/lighting-design-manual.md`) and the busking pages of ChamSys QuickQ and Wolfmix WMX1: select a group, then tap content.
+
+```
++--------------------------------------------------------------------------------------+
+| 128.0 BPM  ●●●○   [TAP] [THIS IS THE 1] [÷2] [×2]   [Fire now|On beat|On bar]  [Lock] |
++-------------+----------------------------------------------+-------------------------+
+| GROUPS      | LOOKS     saved scenes + [Save look]         | MASTERS                 |
+| [All     ]  | COLOUR    12 swatches in their real colour    | Grand, one fader per    |
+| [Movers  ]  | INTENSITY Full 75 50 25 Off                  | group with FLASH under  |
+| [Pars    ]  | POSITION  Centre Fan Cross (movers)          | it, Energy, FX size,    |
+| [per model] | EFFECTS   Intensity: Pulse Chase Hit Sparkle  | FX speed ×2 ×1 ½ ¼      |
+|             |           Colour: Rainbow, Colour chase      |                         |
+|             |           Movement: Circle, Figure 8, sweeps |                         |
++-------------+----------------------------------------------+-------------------------+
+| [BLACKOUT] [PUNT LOOK] [RELEASE]   [STROBE hold][Latch][1 2 3 Hz][Unlock]  [FLASH hold] |
++--------------------------------------------------------------------------------------+
+```
+
+| Area | Requirement | Priority | Status |
+| --- | --- | --- | --- |
+| Layout | Tempo across the top, groups left, content centre, masters right, safety and flash along the bottom; same order every time. Pads at least 64 px (about 15 mm on a 24" 1080p screen), flash and strobe bigger. Stacks into one scrolling column on an iPad in portrait | Must | Done |
+| Groups | Tap a group to select it, hold to add it to the selection. Content and effects apply to the selected fixtures. Until saved fixture groups exist, groups are built from the patch: All, Movers, Pars, one per model | Must | Done (auto groups; saved groups to plug in) |
+| Looks | One pad per saved scene, plus Save look. Optional quantise: fire now, on the next beat or on the next bar | Must | Done |
+| Colour, intensity, position | 12-colour palette that drives both colour wheels and RGBAW mixing (dark fixtures come up so the colour shows); intensity steps; Centre, Fan and Cross for movers | Must | Done |
+| Effects | Pulse, Chase, Hit, Sparkle, Rainbow, Colour chase, Circle, Figure 8, Pan sweep, Tilt sweep. Tap to start on the selection, tap again to stop. One effect per family per fixture. Phase Spread or Together. Movement effects skip fixtures without pan/tilt | Must | Done |
+| Masters | Grand master; a fader per group (multiplies with other groups); Energy (one fader that scales effect size and switches half/normal/double speed); FX size; FX speed ×2, ×1, ½, ¼ | Must | Done |
+| Tempo | Tap tempo (first tap is the 1, later taps set BPM and pull the beat onto the tap), "This is the 1" resync, ÷2 and ×2, a 4-dot beat indicator. Audio beat detection plugs into the same calls (`setBpm`, `beat`, `resync`) | Must | Done (tap); audio pending |
+| Flash and strobe | Flash per group and for the selection, momentary (held only while pressed, multi-touch). Strobe is hold-to-fire with an optional latch, 1–3 Hz by default; faster rates (up to 10 Hz) only after a long-press on Unlock, per photosensitive-safety guidance | Must | Done |
+| Safety | Blackout and Punt look (warm white 70%, centred, all effects, flashes and strobe off, masters restored) always work, even when the screen is locked. Lock makes every other pad and fader ignore touches. Blackout always wins over flash | Must | Done |
+| Next | Saved fixture groups; aim presets (walls, ceiling, corners) as position pads; gobo and beam pads; mini stage view; phrase quantise; MIDI learn for every pad and fader; AI Busk pause and "now playing" in the tempo bar | Should | Planned |
+
+**How it works.** Busking is a layer in the engine on top of the programmer: the app sends one small `SetBusk` state (tempo, masters, flash, strobe, running effects) whenever something changes, and the engine runs the effects at 40 Hz on its own beat clock, so effects stay smooth however busy the UI is. Effects run in beats, so they follow the tempo; phase is integrated per effect, so a BPM or speed change never makes an effect jump. Grand master and blackout still apply after the busk layer.
 
 ## Events, venue model and AI aiming
 

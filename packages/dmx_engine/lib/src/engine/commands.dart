@@ -1,3 +1,4 @@
+import '../busk/busk.dart';
 import '../fixtures/render.dart';
 
 /// Messages that change engine state. Plain immutable objects, so they can
@@ -165,4 +166,18 @@ class SetUniverseChannel extends EngineCommand {
 
 class ClearProgrammer extends EngineCommand {
   const ClearProgrammer();
+}
+
+/// Replaces the live busk layer (effects, flash, strobe, group masters,
+/// tempo).
+class SetBusk extends EngineCommand {
+  const SetBusk(this.busk);
+  final BuskState busk;
+}
+
+/// A beat happened now (tap tempo or beat detection). A downbeat restarts
+/// every effect's cycle; a plain beat nudges phase onto the beat.
+class BuskBeat extends EngineCommand {
+  const BuskBeat({this.downbeat = false});
+  final bool downbeat;
 }

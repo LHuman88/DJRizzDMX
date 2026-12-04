@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import '../busk/busk.dart';
 import '../fixtures/library.dart';
 import '../fixtures/patch.dart';
 import '../fixtures/render.dart';
@@ -31,6 +32,11 @@ class DmxEngine {
   final double hz;
   final FixtureLibrary library;
   final ShowState state = ShowState();
+
+  /// Live effects, flash, strobe and group masters over the programmer.
+  final BuskRunner busk = BuskRunner();
+  final Stopwatch _wall = Stopwatch()..start();
+  Duration? _lastTick;
 
   /// The frames sent on the last tick, by app universe.
   final Map<int, Uint8List> frames = {};
@@ -70,8 +76,17 @@ class DmxEngine {
 
   /// Renders and sends one frame per universe. Called by the clock; tests
   /// call it directly.
-  void tick() {
-    Renderer.render(state, frames);
+  ///
+  /// [dt] is the time since the last frame in seconds; by default it is
+  /// measured, so busk effects run in real time.
+  void tick({double? dt}) {
+    final now = _wall.elapsed;
+    final measured =
+        _lastTick == null ? 0.0 : (now - _lastTick!).inMicroseconds / 1e6;
+    _lastTick = now;
+    // A stalled isolate shouldn't make effects leap.
+    busk.advance((dt ?? measured).clamp(0.0, 0.2));
+    Renderer.render(state, frames, busk: busk);
     for (final sink in _sinks) {
       for (final u in sink.universes) {
         final f = frames[u];
@@ -111,6 +126,10 @@ class DmxEngine {
         } else {
           map[address] = value;
         }
+      case SetBusk(:final busk):
+        this.busk.setState(busk);
+      case BuskBeat(:final downbeat):
+        downbeat ? busk.resync() : busk.beat();
       case ClearProgrammer():
         state.fixtures.clear();
         state.universeOverrides.clear();

@@ -3,7 +3,9 @@ import 'dart:ui' show AppExitResponse;
 import 'package:dmx_engine/dmx_engine.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'busk/busk_controller.dart';
 import 'event_session.dart';
+import 'pages/busk_page.dart';
 import 'pages/control_page.dart';
 import 'pages/event_page.dart';
 import 'pages/output_page.dart';
@@ -25,6 +27,7 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   RigController? _rig;
+  BuskController? _busk;
   EventSession? _session;
   late final AppLifecycleListener _lifecycle;
 
@@ -35,12 +38,17 @@ class _HomePageState extends State<HomePage> {
   /// The running rig, once the engine is up. For tests.
   @visibleForTesting
   RigController? get rig => _rig;
+
+  /// The busk screen's state, once the engine is up. For tests.
+  @visibleForTesting
+  BuskController? get busk => _busk;
   String? _error;
   int _page = 0;
   String? _selectedId;
 
   static const _destinations = [
     (Icons.tune, 'Control'),
+    (Icons.grid_view_rounded, 'Busk'),
     (Icons.cable, 'Patch'),
     (Icons.map_outlined, 'Venue'),
     (Icons.event_note, 'Event'),
@@ -85,7 +93,9 @@ class _HomePageState extends State<HomePage> {
         return;
       }
       rig.addListener(_changed);
+      final busk = BuskController(rig)..start();
       setState(() {
+        _busk = busk;
         _rig = rig;
         _session = session;
       });
@@ -102,6 +112,7 @@ class _HomePageState extends State<HomePage> {
   void dispose() {
     _lifecycle.dispose();
     _session?.dispose();
+    _busk?.dispose();
     final rig = _rig;
     if (rig != null) {
       rig.removeListener(_changed);
@@ -118,7 +129,8 @@ class _HomePageState extends State<HomePage> {
     }
     final rig = _rig;
     final session = _session;
-    if (rig == null || session == null) {
+    final busk = _busk;
+    if (rig == null || session == null || busk == null) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
     final page = switch (_page) {
@@ -127,9 +139,10 @@ class _HomePageState extends State<HomePage> {
         selectedId: _selectedId,
         onSelect: (id) => setState(() => _selectedId = id),
       ),
-      1 => PatchPage(key: ValueKey(rig.eventId), rig: rig),
-      2 => VenuePage(rig: rig),
-      3 => EventPage(rig: rig, session: session),
+      1 => BuskPage(rig: rig, busk: busk),
+      2 => PatchPage(key: ValueKey(rig.eventId), rig: rig),
+      3 => VenuePage(rig: rig),
+      4 => EventPage(rig: rig, session: session),
       _ => OutputPage(rig: rig, highlightId: _selectedId),
     };
     return LayoutBuilder(
