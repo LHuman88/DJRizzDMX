@@ -1,23 +1,38 @@
+import 'dart:async';
+import 'dart:io';
 import 'dart:ui' show AppExitResponse;
 
 import 'package:dmx_engine/dmx_engine.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'ai/ai_busk_controller.dart';
 import 'event_session.dart';
+import 'music/music_controller.dart';
 import 'pages/control_page.dart';
 import 'pages/event_page.dart';
+import 'pages/music_page.dart';
 import 'pages/output_page.dart';
 import 'pages/patch_page.dart';
 import 'pages/venue_page.dart';
 import 'rig_controller.dart';
+import 'settings/app_settings.dart';
 
 /// App shell: control, patch, venue, event and output pages, with blackout always
 /// in reach.
 class HomePage extends StatefulWidget {
-  const HomePage({super.key, required this.connect, this.openStore});
+  const HomePage({
+    super.key,
+    required this.connect,
+    this.openStore,
+    this.settingsDir,
+  });
 
   final Future<EngineConnection> Function() connect;
   final Future<EventStore> Function()? openStore;
+
+  /// Where this computer's settings and the AI Busk design cache live.
+  /// Null keeps them in memory (tests).
+  final Directory? settingsDir;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -26,6 +41,9 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   RigController? _rig;
   EventSession? _session;
+  AppSettings? _settings;
+  MusicController? _music;
+  AiBuskController? _busk;
   late final AppLifecycleListener _lifecycle;
 
   /// The event session, once the engine is up. For tests.
@@ -43,6 +61,7 @@ class _HomePageState extends State<HomePage> {
     (Icons.tune, 'Control'),
     (Icons.cable, 'Patch'),
     (Icons.map_outlined, 'Venue'),
+    (Icons.graphic_eq, 'Music'),
     (Icons.event_note, 'Event'),
     (Icons.settings_input_antenna, 'Output'),
   ];
@@ -84,11 +103,39 @@ class _HomePageState extends State<HomePage> {
         await engine.shutdown();
         return;
       }
+      final dir = widget.settingsDir;
+      final settings = AppSettings(
+        file: dir == null ? null : File('${dir.path}/settings.json'),
+      );
+      await settings.load();
+      final music = MusicController(settings: settings);
+      final busk = AiBuskController(
+        rig: rig,
+        music: music,
+        settings: settings,
+        cacheFile: dir == null
+            ? null
+            : File('${dir.path}/ai-busk-designs.json'),
+      );
+      if (!mounted) {
+        busk.dispose();
+        music.dispose();
+        session.dispose();
+        rig.dispose();
+        await engine.shutdown();
+        return;
+      }
       rig.addListener(_changed);
       setState(() {
         _rig = rig;
         _session = session;
+        _settings = settings;
+        _music = music;
+        _busk = busk;
       });
+      // Audio and song watching start after the UI is up; a missing
+      // microphone or permission never blocks the show.
+      unawaited(music.start());
     } catch (e) {
       setState(() => _error = '$e');
     }
@@ -101,6 +148,10 @@ class _HomePageState extends State<HomePage> {
   @override
   void dispose() {
     _lifecycle.dispose();
+    _busk?.stop();
+    _busk?.dispose();
+    _music?.dispose();
+    _settings?.dispose();
     _session?.dispose();
     final rig = _rig;
     if (rig != null) {
@@ -118,7 +169,14 @@ class _HomePageState extends State<HomePage> {
     }
     final rig = _rig;
     final session = _session;
-    if (rig == null || session == null) {
+    final music = _music;
+    final busk = _busk;
+    final settings = _settings;
+    if (rig == null ||
+        session == null ||
+        music == null ||
+        busk == null ||
+        settings == null) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
     final page = switch (_page) {
@@ -129,7 +187,8 @@ class _HomePageState extends State<HomePage> {
       ),
       1 => PatchPage(key: ValueKey(rig.eventId), rig: rig),
       2 => VenuePage(rig: rig),
-      3 => EventPage(rig: rig, session: session),
+      3 => MusicPage(music: music, busk: busk, settings: settings),
+      4 => EventPage(rig: rig, session: session),
       _ => OutputPage(rig: rig, highlightId: _selectedId),
     };
     return LayoutBuilder(

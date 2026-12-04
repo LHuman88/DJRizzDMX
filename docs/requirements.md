@@ -1,6 +1,6 @@
 # DJRizzDMX – High-Level Requirements
 
-Draft, Nov 30, 2026; events and venue model added Dec 4, 2026. The living version is the shared Claude Doc; this file is a snapshot for the repo.
+Draft, Nov 30, 2026; events and venue model, beat sync and AI Busk added Dec 4, 2026. The living version is the shared Claude Doc; this file is a snapshot for the repo.
 
 ## Purpose and scope
 
@@ -104,7 +104,7 @@ DMX512 is the wire to the fixtures; Art-Net and sACN carry that same DMX data ov
 | sACN (ANSI E1.31) | DMX over UDP port 5568, multicast or unicast | Must (v1) | Universes 1–63999; priority field (default 100); unicast on iPad unless the multicast entitlement is granted; stream-terminated packets on shutdown |
 | RDM (ANSI E1.20) | Two-way: discover fixtures, set address/mode remotely | Should (v2) | Only over USB interfaces that support RDM, or RDMnet/Art-RDM nodes; check per fixture whether RDM is implemented before relying on it |
 | MIDI (USB, BLE, network) | Hardware faders/pads and DJ software | Should (v1) | MIDI-learn mapping to any fader/button; MIDI clock in for BPM sync |
-| Audio in (mic / line-in) | Beat and energy analysis for tempo and Auto Show | Must (v1) | BPM and beat phase, energy, low/mid/high bands, silence detection; works with any DJ setup |
+| Audio in (mic / line-in / PC audio) | Beat and energy analysis for tempo, Auto Show and AI Busk | Must (v1) | BPM and beat phase, energy, low/mid/high bands, silence detection; works with any DJ setup. On Windows also "PC audio" (WASAPI loopback of an output device), so Spotify or DJ software on the same PC needs no cable |
 | Ableton Link | Network tempo and phase sync | Should (v1) | Join a Link session for BPM and beat phase |
 | OS2L | Beat and BPM messages from VirtualDJ | Should (v1) | Receive beat/BPM over the local network |
 | OSC (UDP) | Remote control from TouchOSC, other apps | Could (v2) | Documented address space, e.g. /cue/go, /master/level |
@@ -126,7 +126,9 @@ The app needs seven capabilities: patch, control, program, play back, sync to mu
 | Programming | Record scenes/presets (position, colour, gobo palettes) and cues; cue lists with fade/delay times; chases | Must |
 | Playback | Playback buttons/faders that run cue lists and chases, with HTP for intensity and LTP for everything else | Must |
 | Music sync | Tap tempo and BPM-locked chases/effects; MIDI clock input | Must |
-| Music sync | Audio beat detection (BPM and beat phase) from mic/line-in | Must |
+| Music sync | Audio beat detection (BPM and beat phase) from mic/line-in, and from PC audio (loopback) on Windows | Must |
+| Music sync | Now playing: show the current song from the Windows media session (any player, no sign-in), or from the Spotify Web API (adds playlist name and the next songs in the queue; works on iPad too) | Should |
+| AI Busk | Claude designs a lighting plan per song (palette, a look per group for each section, movement, strobe, beam), from the song, the rig, live analysis and the operator's biases; the app plays it on the live beat and switches sections from live energy. Built-in looks when offline; designs cached per song. See "Beat sync, now playing and AI Busk" | Should |
 | Music sync | Ableton Link and OS2L (VirtualDJ) tempo sync | Should |
 | Auto Show | Live-audio autopilot: detects beat, energy, builds, drops and silence, and picks looks on 8/16/32-bar phrase boundaries. Operator controls: vibe, energy ceiling, colour lock, no-strobe and no-movement toggles, Hold, Next, accent pads. Manual control always overrides | Must |
 | Auto Show | Music recognition and look-ahead with Claude: identify the current and upcoming tracks (by listening, or from a Spotify playlist on the PC) and have Claude choose vibe, palette and energy plan for Auto Show ahead of time. Optional and online-only: if the network or Claude is unavailable, Auto Show carries on from live audio alone | Should |
@@ -204,6 +206,41 @@ The goal is a designer, driven by Claude, that knows where the walls, floor and 
 - Safety stays in charge: never aim into an audience zone below eye level (about 2 m) or into a keep-out zone, respect pan/tilt soft limits and the strobe cap, and never touch special-function channels.
 - Claude's role: it gets a compact description of the venue, the placements and each fixture's capabilities, and returns targets, paths, gobo and colour choices and timing; the app's geometry turns those into DMX. Claude never writes raw DMX.
 - Later: camera feedback to check that beams land where the model says, and to correct calibration.
+
+## Beat sync, now playing and AI Busk
+
+Added Dec 4, 2026. The app listens to the music, knows which song is playing, and can have Claude design the lights for each song.
+
+**Beat detection** (`packages/dmx_engine/lib/src/music/beat_tracker.dart`)
+
+- Sources: microphone or line-in on every platform; "PC audio" on Windows (WASAPI loopback of any output device, so Spotify or DJ software on the same PC is heard with no cable). iPadOS cannot capture other apps' audio, so the iPad uses its mic or a line-in interface. Native code: `app/windows/runner/audio_capture.cpp` and the `DjrizzAudio` class in the iOS `AppDelegate.swift` and macOS `MainFlutterWindow.swift`, on the `djrizz/audio` channel.
+- Method: bass-weighted spectral-flux onsets, tempo from autocorrelation over the last 8 s (75–170 BPM, gently preferring 90–140, with hysteresis so the tempo holds through breakdowns), beat phase from a comb filter, then a phase-locked beat grid that predicts beats. Downbeat guessed from where the bass is strongest in the bar.
+- Outputs: BPM, confidence ("Locked"), beat phase and count, downbeat, energy (short vs long-term loudness and bass, 0.5 = the track's normal level), bass/mid/high meters, silence. Half-time / double-time switch and a latency trim (default 60 ms) shift the grid.
+- Tested with synthetic dance loops at 87–150 BPM: tempo within 1.5% and beats within 35 ms of the kicks. Real-room accuracy still needs testing at a gig.
+- Integration: `MusicController.beats` (one event per beat, downbeats marked), `state`, `beatPosition` and `isLocked`. Effect engines and the busker screen drive their tempo from these (e.g. `rig.setTempo(bpm)` and `rig.resyncBeat()` on downbeats when locked).
+
+**Now playing**
+
+| Source | What it gives | Setup | Platforms |
+| --- | --- | --- | --- |
+| Windows media session (`GlobalSystemMediaTransportControlsSessionManager`) | Title, artist, album, playing/paused, position, for Spotify's desktop app and most players | None | Windows |
+| Spotify Web API (`/me/player/currently-playing`, `/me/player/queue`, playlist name) | The above plus playlist name and the next songs in the queue (for designing ahead), on any device playing on the account | Lee registers a Spotify app (Client ID) with redirect URI `http://127.0.0.1/callback`, then presses Connect Spotify once | Windows, Mac (iPad sign-in later) |
+
+- Spotify rules as of 2026: sign-in uses Authorization Code with PKCE; redirect URIs must use a loopback IP (`localhost` is refused). Since February 2026, development-mode apps need the app owner to have Spotify Premium and allow 5 users. Playlist contents are only readable for playlists the user owns or collaborates on, so look-ahead uses the queue instead.
+- Spotify's audio features and audio analysis endpoints (tempo, energy, sections) are not available to apps created after November 27, 2024, so tempo and energy come from local beat detection and song knowledge from Claude.
+
+**AI Busk** (`packages/dmx_engine/lib/src/ai/`, `app/lib/ai/`)
+
+- When a song starts, AI Busk plays a saved design for it if there is one, or built-in looks generated from the biases, and asks Claude in the background. Claude's design replaces the built-in looks when it arrives (a few seconds on the "Fast" setting).
+- Request: Claude Opus 5.5 (`claude-opus-5-5`) over the Messages API with structured outputs (a JSON schema), effort `low` (Fast) or `medium` (Thorough), and server-side refusal fallbacks. Claude gets the song (title, artist, album, playlist, up next), the rig as groups with capabilities (no DMX, no special channels), venue targets, safety limits, live BPM and energy, the biases, and the last 3 design summaries so back-to-back songs differ.
+- Design: a palette of 2–6 colours and 3–5 sections (e.g. breakdown, verse, chorus, drop), each with an energy 1–5, an accent on entry, and a look per group: intensity pattern (steady, pulse, chase, alternate, breathe, sparkle), colour mode (static, chase, alternate, beat step, fade), movement (circle, figure-8, pan/tilt sweep, fan, ballyhoo) around a target (floor, walls, ceiling, corners, mirror ball), strobe, gobo, prism, zoom, frost.
+- Validation: unknown groups dropped, numbers clamped, beat lengths snapped to musical divisions, strobe or movement stripped when not allowed. Claude never writes DMX.
+- Playback: sections follow live energy on phrase boundaries (32, 64 or 128 beats from the Change rate bias), or on the next bar after a held jump of 2+ levels (drops and breakdowns). Operator: Start/Stop, hold a section, Auto, Next, No strobe, No movement, AI master, Redesign.
+- Safety: strobe is done on the dimmer and never faster than 3 flashes per second (the fixtures' own strobe channels have no published rate); colour wheels change at most every 2 beats; protected channels are never written; movement centres on venue targets through each fixture's placement.
+- Biases (saved on the device): Energy (chill–intense), Movement (still–busy; 0 = movers stay still), Colours (one–rainbow), Strobe (none–lots; 0 = none at all), Change rate, Beams vs texture, Palette lean (auto, warm, cool, neon, pastel, brand colours), Style (auto, elegant, party, club, rock), Event (party, wedding, club, corporate, birthday), and a free-text note for Claude.
+- Designs are cached per song, biases and rig (`ai-busk-designs.json`), so repeat songs are instant and work offline. With Spotify connected, the next song in the queue is designed ahead.
+- Needs a Claude API key from console.anthropic.com, entered on the Music page (or `ANTHROPIC_API_KEY`). Stored on the device only, in the app's settings folder (`%APPDATA%\DJRizzDMX\settings.json` on Windows), not in event files. Without a key AI Busk runs on the built-in looks.
+- Today AI Busk sends its looks straight to the engine and puts the manual looks back when stopped. When the group effect engine and busker screen land, the plan maps onto their effects and AI Busk becomes one layer under manual control, with an "AI pause" on the busker screen.
 
 ## Non-functional requirements and best practices
 
@@ -306,6 +343,8 @@ Alternatives considered: .NET MAUI (strong on Windows, weaker iPad tooling and c
 - [ ] Budget for hardware, and for an Apple Developer account ($99/year) needed to install on iPad beyond 7-day test builds?
 - [ ] Is this for your own gigs only, or might it be sold/shared (affects licensing and fixture-library scope)?
 - [ ] Is the Hydro Beam X12's WiFLY built in on your units, or does it need an add-on?
+- [ ] AI Busk needs a Claude API key (console.anthropic.com, billed per use). Should the app keep it in the Windows credential store rather than the settings file?
+- [ ] Do you want Spotify look-ahead? It needs a free Spotify developer app under your account (Premium required since Feb 2026).
 
 ## Sources
 
@@ -313,6 +352,7 @@ Alternatives considered: .NET MAUI (strong on Windows, weaker iPad tooling and c
 - [ADJ Hydro Beam X12 product page](https://www.adj.com/hydro-beam-x12) and [datasheet](https://www.fullcompass.com/common/files/85994-HydroBeamX12Datasheet.pdf)
 - [ADJ Hydro Spot 1 user manual](https://goknight.com/content/documentation/ADJ%20HYDRO%20SPOT%201%20-%20USER%20MANUAL.pdf) and [DMX traits](https://goknight.com/content/documentation/ADJ%20Hydro%20Spot%201%20-%20DMX%20Traits%202022-07-21.pdf)
 - [CHAUVET DJ Freedom Par Hex-4 product page](https://www.chauvetdj.com/products/freedom-par-hex-4/), [spec sheet](https://www.chauvetdj.com/wp-content/uploads/pdf/en/freedom-par-hex-4.pdf) and [quick reference guide](https://www.fullcompass.com/common/files/32467-ChauvetFreedomParHex4QuickReferenceGuide.pdf)
+- Spotify: [February 2026 development mode changes](https://developer.spotify.com/documentation/web-api/tutorials/february-2026-migration-guide), [redirect URI rules](https://developer.spotify.com/documentation/web-api/concepts/redirect_uri), [PKCE flow](https://developer.spotify.com/documentation/web-api/tutorials/code-pkce-flow)
 - [DJRizzDMX market research and AI design feature](https://claude.ai/artifact/CR1kLheX12DjwuBQZ21p7z) (Nov 30, 2026): competitor comparison and the basis for Auto Show, Auto Design and the music-sync priorities
 - [ENTTEC ODE Mk3 product page](https://www.enttec.com/product/din/ode-mk3-dmx-ethernet-converter) and [user manual](https://support.enttec.com/user-manuals/ode-mk3)
 - Protocol, interface and stack guidance is from general knowledge of the ANSI E1.11/E1.31/E1.20 and Art-Net 4 standards, not re-checked against the specs for this draft.
