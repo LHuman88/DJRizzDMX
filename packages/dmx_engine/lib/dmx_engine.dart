@@ -2,6 +2,7 @@
 /// profiles and rendering, event files and the venue model. Pure Dart; no Flutter dependency.
 library;
 
+export 'src/busk/busk.dart';
 export 'src/effects/effect.dart';
 export 'src/effects/effect_layer.dart';
 export 'src/effects/effect_library.dart';

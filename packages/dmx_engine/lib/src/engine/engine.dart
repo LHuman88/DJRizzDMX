@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import '../busk/busk.dart';
 import '../fixtures/library.dart';
 import '../fixtures/patch.dart';
 import '../fixtures/render.dart';
@@ -70,6 +71,9 @@ class DmxEngine {
 
   final Stopwatch _wall = Stopwatch();
 
+  /// The busker screen's flash and strobe, over effects and programmer.
+  final BuskRunner busk = BuskRunner();
+
   /// Renders and sends one frame per universe. Called by the clock; tests
   /// call it directly, passing [elapsed] to move the beat clock by an exact
   /// amount (otherwise it moves by the real time since the last tick).
@@ -85,7 +89,8 @@ class DmxEngine {
       ..start();
     // A stall (debugger, sleep) shouldn't fling effects forward.
     state.effects.advance(seconds.clamp(0, 0.25));
-    Renderer.render(state, frames);
+    busk.advance(seconds.clamp(0, 0.25));
+    Renderer.render(state, frames, busk: busk);
     for (final sink in _sinks) {
       for (final u in sink.universes) {
         final f = frames[u];
@@ -145,6 +150,8 @@ class DmxEngine {
         state.effects.stopAll();
       case SetEffectLevel(:final id, :final level):
         state.effects.setLevel(id, level);
+      case SetBusk(:final busk):
+        this.busk.setState(busk);
       case SetTempo(:final bpm):
         state.effects.bpm = bpm.clamp(20, 300).toDouble();
       case ResyncBeat(:final bar):

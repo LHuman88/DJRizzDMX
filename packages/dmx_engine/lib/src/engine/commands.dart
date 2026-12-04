@@ -1,3 +1,4 @@
+import '../busk/busk.dart';
 import '../effects/effect.dart';
 import '../effects/effect_layer.dart';
 import '../fixtures/limits.dart';
@@ -236,4 +237,10 @@ class SetGroupMaster extends EngineCommand {
   final String groupId;
   final List<String> fixtureIds;
   final double? level;
+}
+
+/// Replaces the busker screen's flash and strobe layer.
+class SetBusk extends EngineCommand {
+  const SetBusk(this.busk);
+  final BuskState busk;
 }
