@@ -4,8 +4,8 @@ import '../fixtures/profile.dart';
 /// A set of fixtures that AI Busk drives together. Until the fixture
 /// groups feature lands, [BuskRig.byModel] makes one group per fixture
 /// model; the app can pass real groups instead.
-class BuskGroup {
-  const BuskGroup({
+class AiBuskGroup {
+  const AiBuskGroup({
     required this.id,
     required this.label,
     required this.fixtureIds,
@@ -205,7 +205,7 @@ class BuskRig {
     }
     return BuskRig([
       for (final e in byKey.entries)
-        BuskGroup(
+        AiBuskGroup(
           id: e.key.split('/').last,
           label: e.value.first.profile.displayName,
           fixtureIds: [for (final f in e.value) f.id],
@@ -213,7 +213,7 @@ class BuskRig {
     ], patch.fixtures);
   }
 
-  final List<BuskGroup> groups;
+  final List<AiBuskGroup> groups;
   final Map<String, FixtureCaps> caps;
 
   Set<String> get groupIds => {for (final g in groups) g.id};
@@ -243,7 +243,7 @@ class BuskRig {
         ],
       };
 
-  Map<String, dynamic> _describeGroup(BuskGroup g) {
+  Map<String, dynamic> _describeGroup(AiBuskGroup g) {
     final members = [
       for (final id in g.fixtureIds)
         if (caps[id] != null) caps[id]!,

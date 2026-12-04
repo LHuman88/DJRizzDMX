@@ -6,8 +6,10 @@ import 'package:dmx_engine/dmx_engine.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'ai/ai_busk_controller.dart';
+import 'busk/busk_controller.dart';
 import 'event_session.dart';
 import 'music/music_controller.dart';
+import 'pages/busk_page.dart';
 import 'pages/control_page.dart';
 import 'pages/event_page.dart';
 import 'pages/groups_page.dart';
@@ -41,6 +43,7 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   RigController? _rig;
+  BuskController? _busk;
   EventSession? _session;
   AppSettings? _settings;
   MusicController? _music;
@@ -55,12 +58,17 @@ class _HomePageState extends State<HomePage> {
   /// The running rig, once the engine is up. For tests.
   @visibleForTesting
   RigController? get rig => _rig;
+
+  /// The busk screen's state, once the engine is up. For tests.
+  @visibleForTesting
+  BuskController? get busk => _busk;
   String? _error;
   int _page = 0;
   String? _selectedId;
 
   static const _destinations = [
     (Icons.tune, 'Control'),
+    (Icons.grid_view_rounded, 'Busk'),
     (Icons.workspaces_outline, 'Groups'),
     (Icons.cable, 'Patch'),
     (Icons.map_outlined, 'Venue'),
@@ -129,7 +137,9 @@ class _HomePageState extends State<HomePage> {
         return;
       }
       rig.addListener(_changed);
+      final busk = BuskController(rig)..start();
       setState(() {
+        _busk = busk;
         _rig = rig;
         _session = session;
         _settings = settings;
@@ -137,9 +147,10 @@ class _HomePageState extends State<HomePage> {
         _aiBusk = aiBusk;
       });
       // Live beat detection drives the effect engine's tempo: BPM when it
-      // moves, and the bar on confident downbeats.
+      // moves, and the bar on confident downbeats. The busk screen's lock
+      // mode freezes it.
       _beatSub = music.beats.listen((b) {
-        if (!music.isLocked) return;
+        if (!music.isLocked || busk.locked) return;
         if ((music.bpm - rig.bpm).abs() > 0.5) rig.setTempo(music.bpm);
         if (b.isDownbeat) rig.resyncBeat(bar: true);
       });
@@ -164,6 +175,7 @@ class _HomePageState extends State<HomePage> {
     _music?.dispose();
     _settings?.dispose();
     _session?.dispose();
+    _busk?.dispose();
     final rig = _rig;
     if (rig != null) {
       rig.removeListener(_changed);
@@ -183,8 +195,10 @@ class _HomePageState extends State<HomePage> {
     final music = _music;
     final aiBusk = _aiBusk;
     final settings = _settings;
+    final busk = _busk;
     if (rig == null ||
         session == null ||
+        busk == null ||
         music == null ||
         aiBusk == null ||
         settings == null) {
@@ -196,11 +210,12 @@ class _HomePageState extends State<HomePage> {
         selectedId: _selectedId,
         onSelect: (id) => setState(() => _selectedId = id),
       ),
-      1 => GroupsPage(key: ValueKey('groups:${rig.eventId}'), rig: rig),
-      2 => PatchPage(key: ValueKey(rig.eventId), rig: rig),
-      3 => VenuePage(rig: rig),
-      4 => MusicPage(music: music, busk: aiBusk, settings: settings),
-      5 => EventPage(rig: rig, session: session),
+      1 => BuskPage(rig: rig, busk: busk),
+      2 => GroupsPage(key: ValueKey('groups:${rig.eventId}'), rig: rig),
+      3 => PatchPage(key: ValueKey(rig.eventId), rig: rig),
+      4 => VenuePage(rig: rig),
+      5 => MusicPage(music: music, busk: aiBusk, settings: settings),
+      6 => EventPage(rig: rig, session: session),
       _ => OutputPage(rig: rig, highlightId: _selectedId),
     };
     return LayoutBuilder(

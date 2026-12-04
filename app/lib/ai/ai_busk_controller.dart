@@ -119,10 +119,14 @@ class AiBuskController extends ChangeNotifier {
   /// fixture that is in no group, so every fixture gets a look.
   BuskRig _buildRig() {
     final patch = rig.resolvedPatch();
-    final groups = <BuskGroup>[
+    final groups = <AiBuskGroup>[
       for (final g in rig.groups)
         if (g.fixtureIds.isNotEmpty)
-          BuskGroup(id: g.id, label: g.name, fixtureIds: List.of(g.fixtureIds)),
+          AiBuskGroup(
+            id: g.id,
+            label: g.name,
+            fixtureIds: List.of(g.fixtureIds),
+          ),
     ];
     final grouped = {for (final g in groups) ...g.fixtureIds};
     final rest = Patch([

@@ -1,6 +1,7 @@
 import 'dart:math';
 import 'dart:typed_data';
 
+import '../busk/busk.dart';
 import '../effects/effect_layer.dart';
 import 'patch.dart';
 import 'profile.dart';
@@ -111,7 +112,11 @@ class Renderer {
 
   /// Renders [state] into [frames] (app universe → 512 bytes). Universes
   /// with nothing patched are zeroed.
-  static void render(ShowState state, Map<int, Uint8List> frames) {
+  ///
+  /// [busk], when given, applies the busker screen's flash and strobe on
+  /// top of the programmer and effects.
+  static void render(ShowState state, Map<int, Uint8List> frames,
+      {BuskRunner? busk}) {
     for (final f in frames.values) {
       f.fillRange(0, f.length, 0);
     }
@@ -120,8 +125,9 @@ class Renderer {
       final frame = frames[fixture.universe];
       if (frame == null) continue;
       final base = state.fixtures[fixture.id] ?? FixtureState();
-      renderFixture(
-          fixture, state.effects.resolve(fixture, base), master, frame);
+      var s = state.effects.resolve(fixture, base);
+      if (busk != null) s = busk.apply(fixture, s);
+      renderFixture(fixture, s, master, frame);
     }
     state.universeOverrides.forEach((u, values) {
       final frame = frames[u];
