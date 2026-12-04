@@ -9,18 +9,44 @@ class BuskGroup {
     required this.id,
     required this.name,
     required this.fixtureIds,
+    this.saved = false,
   });
 
   final String id;
   final String name;
   final List<String> fixtureIds;
+
+  /// One of the event's own fixture groups (from the Groups page), rather
+  /// than one built from the patch.
+  final bool saved;
+}
+
+/// The groups the busk screen shows: All, then the event's saved fixture
+/// groups. With no saved groups, [autoGroups] stand in.
+List<BuskGroup> buskGroups(RigController rig) {
+  final saved = rig.groups;
+  if (saved.isEmpty) return autoGroups(rig);
+  return [
+    BuskGroup(
+      id: 'all',
+      name: 'All',
+      fixtureIds: [for (final e in rig.patch) e.id],
+    ),
+    for (final g in saved)
+      if (g.fixtureIds.isNotEmpty)
+        BuskGroup(
+          id: g.id,
+          name: g.name,
+          fixtureIds: g.fixtureIds,
+          saved: true,
+        ),
+  ];
 }
 
 /// Groups built from the patch: All, Movers, Pars, and one per fixture
 /// model when there's more than one model of that kind.
 ///
-/// Stand-in until saved fixture groups land: then the busk screen shows
-/// the event's own groups and falls back to these when there are none.
+/// Used until the event has saved groups of its own.
 List<BuskGroup> autoGroups(RigController rig) {
   final patch = rig.patch;
   if (patch.isEmpty) return const [];

@@ -2,7 +2,9 @@ import 'dart:convert';
 import 'dart:math';
 
 import '../engine/commands.dart';
+import '../effects/effect_library.dart';
 import '../engine/engine_host.dart';
+import '../groups/group.dart';
 import '../venue/venue.dart';
 import 'scene.dart';
 
@@ -113,6 +115,8 @@ class ShowEvent {
     this.output = const OutputSettings(),
     this.venue = const Venue(),
     this.scenes = const [],
+    this.groups = const [],
+    this.effects = const [],
     this.extensions = const {},
   })  : id = id ?? newId(),
         createdAt = (createdAt ?? DateTime.now()).toUtc(),
@@ -127,6 +131,13 @@ class ShowEvent {
   final OutputSettings output;
   final Venue venue;
   final List<Scene> scenes;
+
+  /// Fixture groups, in the order they are shown.
+  final List<FixtureGroup> groups;
+
+  /// Saved group effects (the event's own presets; built-ins are not
+  /// saved).
+  final List<EffectPreset> effects;
 
   /// Data this version doesn't understand, kept as-is so saving a file
   /// from a newer minor version (or a plug-in) doesn't lose it.
@@ -144,6 +155,8 @@ class ShowEvent {
     OutputSettings? output,
     Venue? venue,
     List<Scene>? scenes,
+    List<FixtureGroup>? groups,
+    List<EffectPreset>? effects,
   }) =>
       ShowEvent(
         id: id ?? this.id,
@@ -155,6 +168,8 @@ class ShowEvent {
         output: output ?? this.output,
         venue: venue ?? this.venue,
         scenes: scenes ?? this.scenes,
+        groups: groups ?? this.groups,
+        effects: effects ?? this.effects,
         extensions: extensions,
       );
 
@@ -173,7 +188,13 @@ const eventFileFormat = 'djrizzdmx.event';
 
 /// The schema version this build writes. Bump it for any change an older
 /// build would misread, and add a step to [EventCodec.migrations].
-const eventSchemaVersion = 1;
+///
+/// History:
+/// * 1: first release.
+/// * 2: fixtures may carry pan/tilt `limits`. Nothing else changed, so
+///   schema 1 files upgrade as they are; the bump makes an older app refuse
+///   a file with limits rather than drop them without a word.
+const eventSchemaVersion = 2;
 
 /// Something wrong with an event file. [path] points at the bad field.
 class EventFileException implements Exception {
@@ -206,10 +227,14 @@ class EventCodec {
     this.currentVersion = eventSchemaVersion,
   });
 
-  /// Migration steps by the version they upgrade from. Empty while there
-  /// is only schema 1. Example for a future schema 2:
-  /// `{1: (json) => {...json, 'schemaVersion': 2, 'cues': []}}`.
-  static const Map<int, EventMigration> defaultMigrations = {};
+  /// Migration steps by the version they upgrade from.
+  static const Map<int, EventMigration> defaultMigrations = {
+    1: _from1,
+  };
+
+  /// Schema 1 → 2: limits are new and optional, so nothing to convert.
+  static Map<String, dynamic> _from1(Map<String, dynamic> json) =>
+      {...json, 'schemaVersion': 2};
 
   final String appVersion;
   final Map<int, EventMigration> migrations;
@@ -232,6 +257,10 @@ class EventCodec {
         'output': e.output.toJson(),
         'venue': e.venue.toJson(),
         'scenes': [for (final s in e.scenes) s.toJson()],
+        if (e.groups.isNotEmpty)
+          'groups': [for (final g in e.groups) g.toJson()],
+        if (e.effects.isNotEmpty)
+          'effects': [for (final p in e.effects) p.toJson()],
       };
 
   ShowEvent decode(String text) {
@@ -286,6 +315,8 @@ class EventCodec {
     'output',
     'venue',
     'scenes',
+    'groups',
+    'effects',
   };
 
   ShowEvent fromJson(Map<String, dynamic> raw) {
@@ -312,6 +343,19 @@ class EventCodec {
       scenes
           .add(field('scenes[$i]', () => Scene.fromJson(rawScenes[i] as Map)));
     }
+    final patchIds = {for (final f in fixtures) f.id};
+    final groups = <FixtureGroup>[];
+    final rawGroups = field('groups', () => (json['groups'] as List?) ?? []);
+    for (var i = 0; i < rawGroups.length; i++) {
+      groups.add(field('groups[$i]',
+          () => FixtureGroup.fromJson(rawGroups[i] as Map).prunedTo(patchIds)));
+    }
+    final effects = <EffectPreset>[];
+    final rawEffects = field('effects', () => (json['effects'] as List?) ?? []);
+    for (var i = 0; i < rawEffects.length; i++) {
+      effects.add(field(
+          'effects[$i]', () => EffectPreset.fromJson(rawEffects[i] as Map)));
+    }
     return ShowEvent(
       id: field('id', () => json['id'] as String),
       name: field('name', () => json['name'] as String),
@@ -332,6 +376,8 @@ class EventCodec {
               ? const Venue()
               : Venue.fromJson(json['venue'] as Map)),
       scenes: scenes,
+      groups: groups,
+      effects: effects,
       extensions: {
         for (final e in json.entries)
           if (!_known.contains(e.key)) e.key: e.value,

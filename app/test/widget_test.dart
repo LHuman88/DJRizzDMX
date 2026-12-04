@@ -228,6 +228,17 @@ void main() {
     await tester.ensureVisible(next);
     await tester.tap(next);
     await tester.pump();
+    // The status line is at the top of the page; scroll back to it.
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('patch-status')),
+      -200,
+      scrollable: find
+          .ancestor(
+            of: find.byKey(const Key('patch:spot-1')),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
     expect(find.textContaining('Patch is live'), findsOneWidget);
     final spot = lastPatch().fixtures.firstWhere((f) => f.id == 'spot-1');
     expect(spot.address, 26);

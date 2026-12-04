@@ -33,11 +33,6 @@ class DmxEngine {
   final FixtureLibrary library;
   final ShowState state = ShowState();
 
-  /// Live effects, flash, strobe and group masters over the programmer.
-  final BuskRunner busk = BuskRunner();
-  final Stopwatch _wall = Stopwatch()..start();
-  Duration? _lastTick;
-
   /// The frames sent on the last tick, by app universe.
   final Map<int, Uint8List> frames = {};
 
@@ -74,18 +69,27 @@ class DmxEngine {
     }
   }
 
+  final Stopwatch _wall = Stopwatch();
+
+  /// The busker screen's flash and strobe, over effects and programmer.
+  final BuskRunner busk = BuskRunner();
+
   /// Renders and sends one frame per universe. Called by the clock; tests
-  /// call it directly.
-  ///
-  /// [dt] is the time since the last frame in seconds; by default it is
-  /// measured, so busk effects run in real time.
-  void tick({double? dt}) {
-    final now = _wall.elapsed;
-    final measured =
-        _lastTick == null ? 0.0 : (now - _lastTick!).inMicroseconds / 1e6;
-    _lastTick = now;
-    // A stalled isolate shouldn't make effects leap.
-    busk.advance((dt ?? measured).clamp(0.0, 0.2));
+  /// call it directly, passing [elapsed] to move the beat clock by an exact
+  /// amount (otherwise it moves by the real time since the last tick).
+  void tick({Duration? elapsed}) {
+    final double seconds;
+    if (elapsed != null) {
+      seconds = elapsed.inMicroseconds / 1e6;
+    } else {
+      seconds = _wall.isRunning ? _wall.elapsedMicroseconds / 1e6 : 0;
+    }
+    _wall
+      ..reset()
+      ..start();
+    // A stall (debugger, sleep) shouldn't fling effects forward.
+    state.effects.advance(seconds.clamp(0, 0.25));
+    busk.advance(seconds.clamp(0, 0.25));
     Renderer.render(state, frames, busk: busk);
     for (final sink in _sinks) {
       for (final u in sink.universes) {
@@ -110,6 +114,7 @@ class DmxEngine {
               address: f.address,
               invertPan: f.invertPan,
               invertTilt: f.invertTilt,
+              limits: f.limits,
             ),
         ]);
         state.fixtures.removeWhere((id, _) => state.patch.byId(id) == null);
@@ -126,13 +131,33 @@ class DmxEngine {
         } else {
           map[address] = value;
         }
-      case SetBusk(:final busk):
-        this.busk.setState(busk);
-      case BuskBeat(:final downbeat):
-        downbeat ? busk.resync() : busk.beat();
       case ClearProgrammer():
         state.fixtures.clear();
         state.universeOverrides.clear();
+        state.effects.stopAll();
+      case StartEffect(
+          :final id,
+          :final fixtureIds,
+          :final spec,
+          :final travelDeg,
+          :final level
+        ):
+        state.effects
+            .start(id, fixtureIds, spec, travelDeg: travelDeg, level: level);
+      case StopEffect(:final id):
+        state.effects.stop(id);
+      case StopAllEffects():
+        state.effects.stopAll();
+      case SetEffectLevel(:final id, :final level):
+        state.effects.setLevel(id, level);
+      case SetBusk(:final busk):
+        this.busk.setState(busk);
+      case SetTempo(:final bpm):
+        state.effects.bpm = bpm.clamp(20, 300).toDouble();
+      case ResyncBeat(:final bar):
+        state.effects.resync(bar: bar);
+      case SetGroupMaster(:final groupId, :final fixtureIds, :final level):
+        state.effects.setMaster(groupId, fixtureIds, level);
     }
   }
 }

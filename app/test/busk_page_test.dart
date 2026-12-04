@@ -55,14 +55,17 @@ void main() {
     await tester.pump();
     await tester.tap(find.byKey(const Key('busk-fx:circle')));
     await tester.pump();
-    final fx = lastBusk(fake).effects.single;
-    expect(fx.kind, BuskEffectKind.circle);
-    expect(fx.fixtureIds, ['focus-1', 'spot-1', 'beam-1']);
+    final start = fake.sent.whereType<StartEffect>().last;
+    expect(start.spec.attribute, EffectAttribute.position);
+    expect(start.spec.shape, MotionShape.circle);
+    expect(start.fixtureIds, ['focus-1', 'spot-1', 'beam-1']);
+    expect(start.travelDeg.keys, hasLength(3));
 
     // Circle again on the same selection stops it.
     await tester.tap(find.byKey(const Key('busk-fx:circle')));
     await tester.pump();
-    expect(lastBusk(fake).effects, isEmpty);
+    expect(fake.sent.last, isA<StopEffect>());
+    expect(buskOf(tester).effects, isEmpty);
 
     // Movement effects skip the par.
     await tester.tap(find.byKey(const Key('busk-group:all')));
@@ -70,9 +73,11 @@ void main() {
     await tester.tap(find.byKey(const Key('busk-fx:figure8')));
     await tester.tap(find.byKey(const Key('busk-fx:rainbow')));
     await tester.pump();
-    final effects = lastBusk(fake).effects;
+    final effects = buskOf(tester).effects;
     expect(effects.first.fixtureIds, isNot(contains('par-1')));
     expect(effects.last.fixtureIds, contains('par-1'));
+    // The engine runs them: the par's colour moves.
+    expect(fake.engine.state.effects.running.keys, hasLength(2));
   });
 
   testWidgets('colour pad colours the selection and brings it up', (
@@ -135,26 +140,25 @@ void main() {
     final box = tester.getRect(fader.first);
     await tester.tapAt(Offset(box.center.dx, box.top + box.height * 0.75));
     await tester.pump();
-    final levels = lastBusk(fake).levels;
-    expect(levels['focus-1'], closeTo(0.25, 0.02));
-    expect(levels.containsKey('par-1'), isFalse);
+    final m = fake.sent.whereType<SetGroupMaster>().last;
+    expect(m.level, closeTo(0.25, 0.02));
+    expect(m.fixtureIds, ['focus-1', 'spot-1', 'beam-1']);
   });
 
   testWidgets('tap tempo sets the BPM', (tester) async {
     final fake = await openBusk(tester);
     final busk = buskOf(tester);
-    // Drive the controller directly: widget tests run on a fake clock.
     expect(busk.bpm, 120);
     busk.setBpm(128.0);
     await tester.pump();
     expect(find.text('128.0'), findsOneWidget);
-    expect(lastBusk(fake).bpm, 128);
+    expect(fake.sent.whereType<SetTempo>().last.bpm, 128);
     await tester.tap(find.byKey(const Key('busk-half')));
     await tester.pump();
-    expect(lastBusk(fake).bpm, 64);
+    expect(fake.sent.whereType<SetTempo>().last.bpm, 64);
     await tester.tap(find.byKey(const Key('busk-sync')));
     await tester.pump();
-    expect(fake.sent.last, isA<BuskBeat>());
+    expect((fake.sent.last as ResyncBeat).bar, isTrue);
   });
 
   testWidgets('lock ignores pads except blackout and punt', (tester) async {
@@ -163,7 +167,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.byKey(const Key('busk-fx:pulse')));
     await tester.pump();
-    expect(lastBusk(fake).effects, isEmpty);
+    expect(fake.sent.whereType<StartEffect>(), isEmpty);
 
     await tester.tap(find.byKey(const Key('busk-blackout')));
     await tester.pump();
@@ -188,8 +192,24 @@ void main() {
     await tester.pump();
     expect(busk.quantize, Quantize.bar);
     // Not yet: it waits for the bar line.
-    expect(lastBusk(fake).effects, isEmpty);
+    expect(fake.sent.whereType<StartEffect>(), isEmpty);
     await tester.pump(const Duration(milliseconds: 8100));
-    expect(lastBusk(fake).effects, hasLength(1));
+    expect(fake.sent.whereType<StartEffect>(), hasLength(1));
+  });
+
+  testWidgets('shows saved fixture groups and uses their masters', (
+    tester,
+  ) async {
+    final fake = await openBusk(tester);
+    final busk = buskOf(tester);
+    final g = busk.rig.addGroup('Beams', ['beam-1', 'spot-1']);
+    await tester.pump();
+    expect(find.byKey(const Key('busk-group:movers')), findsNothing);
+    expect(find.byKey(Key('busk-group:${g.id}')), findsOneWidget);
+    busk.setGroupLevel(g.id, 0.5);
+    expect(busk.rig.groupMaster(g.id), 0.5);
+    final m = fake.sent.whereType<SetGroupMaster>().last;
+    expect(m.groupId, g.id);
+    expect(m.fixtureIds, ['beam-1', 'spot-1']);
   });
 }

@@ -8,12 +8,13 @@ import 'event_session.dart';
 import 'pages/busk_page.dart';
 import 'pages/control_page.dart';
 import 'pages/event_page.dart';
+import 'pages/groups_page.dart';
 import 'pages/output_page.dart';
 import 'pages/patch_page.dart';
 import 'pages/venue_page.dart';
 import 'rig_controller.dart';
 
-/// App shell: control, patch, venue, event and output pages, with blackout always
+/// App shell: control, groups, patch, venue, event and output pages, with blackout always
 /// in reach.
 class HomePage extends StatefulWidget {
   const HomePage({super.key, required this.connect, this.openStore});
@@ -49,6 +50,7 @@ class _HomePageState extends State<HomePage> {
   static const _destinations = [
     (Icons.tune, 'Control'),
     (Icons.grid_view_rounded, 'Busk'),
+    (Icons.workspaces_outline, 'Groups'),
     (Icons.cable, 'Patch'),
     (Icons.map_outlined, 'Venue'),
     (Icons.event_note, 'Event'),
@@ -140,9 +142,10 @@ class _HomePageState extends State<HomePage> {
         onSelect: (id) => setState(() => _selectedId = id),
       ),
       1 => BuskPage(rig: rig, busk: busk),
-      2 => PatchPage(key: ValueKey(rig.eventId), rig: rig),
-      3 => VenuePage(rig: rig),
-      4 => EventPage(rig: rig, session: session),
+      2 => GroupsPage(key: ValueKey('groups:${rig.eventId}'), rig: rig),
+      3 => PatchPage(key: ValueKey(rig.eventId), rig: rig),
+      4 => VenuePage(rig: rig),
+      5 => EventPage(rig: rig, session: session),
       _ => OutputPage(rig: rig, highlightId: _selectedId),
     };
     return LayoutBuilder(
