@@ -40,6 +40,13 @@ Widget buildChannelControl({
         (c) => c.channels.any((ch) => ch.role == ChannelRole.intensity),
       ),
     ),
+    ControlKind.goboShake => GoboShakeControl(
+      key: key,
+      rig: rig,
+      entry: entry,
+      control: control,
+      enabled: enabled,
+    ),
     ControlKind.wheel || ControlKind.ranges => RangeControl(
       key: key,
       rig: rig,
@@ -570,5 +577,232 @@ class RangeControl extends StatelessWidget {
       return const Icon(Icons.circle_outlined, size: 18);
     }
     return const GoboIcon(null);
+  }
+}
+
+/// A gobo wheel that can shake: gobo buttons, a Shake checkbox with a
+/// speed slider, and one rotate slider (CW on the left, stop in the
+/// middle, CCW on the right). The DMX value comes from the selected gobo,
+/// so shaking gobo 4 sends gobo 4's shake range. The channels and values
+/// being sent are shown under the controls. Every other range (index
+/// angles, wheel scroll) stays reachable under "All ranges".
+class GoboShakeControl extends StatefulWidget {
+  const GoboShakeControl({
+    super.key,
+    required this.rig,
+    required this.entry,
+    required this.control,
+    this.enabled = true,
+  });
+
+  final RigController rig;
+  final FixturePatchEntry entry;
+  final ChannelControl control;
+  final bool enabled;
+
+  @override
+  State<GoboShakeControl> createState() => _GoboShakeControlState();
+}
+
+class _GoboShakeControlState extends State<GoboShakeControl> {
+  /// Remembered while the wheel is scrolling or shake is off, so ticking
+  /// Shake again picks up where it was.
+  int? _slot;
+  double _shakeSpeed = 0.5;
+
+  GoboShake get _g => widget.control.goboShake!;
+
+  int _value(int index) {
+    final ch = widget.control.channels[index];
+    return widget.rig.manual(widget.entry.id).raw[ch.key] ??
+        widget.rig.liveValue(widget.entry, widget.control.offsets[index]) ??
+        ch.defaultValue;
+  }
+
+  void _sendWheel(int slot, bool shake) {
+    setState(() => _slot = slot);
+    widget.rig.setRaw(
+      widget.entry.id,
+      _g.wheel.key,
+      _g.wheelValue(slot, shake: shake, shakeSpeed: _shakeSpeed),
+    );
+  }
+
+  void _sendSpin(double speed, int slot, bool shake) {
+    if (_g.spinsWheel && speed.abs() <= 0.02) {
+      // Back to zero: the wheel returns to the selected gobo.
+      _sendWheel(slot, shake);
+      return;
+    }
+    widget.rig.setRaw(widget.entry.id, _g.spinChannel.key, _g.spinValue(speed));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rig = widget.rig;
+    final entry = widget.entry;
+    final control = widget.control;
+    final g = _g;
+    final text = Theme.of(context).textTheme;
+    final profile = rig.profileOf(entry);
+    final m = rig.manual(entry.id);
+    final on = widget.enabled;
+
+    final wheelValue = _value(0);
+    final state = g.readWheel(wheelValue);
+    if (state != null) {
+      _slot = state.slot;
+      if (state.shake) _shakeSpeed = state.shakeSpeed;
+    }
+    final slot = _slot ?? g.slots.keys.first;
+    final shaking = state?.shake ?? false;
+    final spinIndex = g.spinsWheel ? 0 : 1;
+    final spinRaw = _value(spinIndex);
+    final spin = g.readSpin(spinRaw) ?? 0;
+    final wheelSpinning = g.spinsWheel && spin != 0;
+    final canShake = g.canShake(slot) && !wheelSpinning;
+
+    final keys = [for (final c in control.channels) c.key];
+    final slotButtons = control.options.where((o) => o.isSlot).toList();
+
+    String describe(ChannelDef ch, int v) =>
+        ch.capabilityAt(v)?.describe(profile) ?? '';
+
+    Widget readout(int index) {
+      final ch = control.channels[index];
+      final v = _value(index);
+      return Text(
+        '${ch.name}: ch ${entry.address + control.offsets[index]} '
+        '= DMX $v  (${describe(ch, v)})',
+        key: Key('goboDmx:${entry.id}:${ch.key}'),
+        style: text.bodySmall?.copyWith(color: Colors.white70),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _ControlHeader(
+          label: control.label,
+          entry: entry,
+          control: control,
+          rig: rig,
+          trailing: 'DMX $wheelValue',
+          onRelease: keys.any(m.raw.containsKey)
+              ? () => rig.releaseChannels(entry.id, keys)
+              : null,
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final o in slotButtons)
+              ChoiceChip(
+                key: Key('option:${entry.id}:${g.wheel.key}:${o.start}'),
+                avatar: o.slotGobo != null
+                    ? GoboIcon(o.slotGobo)
+                    : const GoboIcon(null),
+                label: Text(o.label),
+                selected:
+                    !wheelSpinning &&
+                    o.capability.slotNumber?.toInt() == slot &&
+                    state != null,
+                onSelected: on
+                    ? (_) => _sendWheel(
+                        o.capability.slotNumber!.toInt(),
+                        shaking && g.canShake(o.capability.slotNumber!.toInt()),
+                      )
+                    : null,
+              ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Row(
+          children: [
+            Checkbox(
+              key: Key('shake:${entry.id}:${g.wheel.key}'),
+              value: shaking,
+              onChanged: on && canShake
+                  ? (v) => _sendWheel(slot, v ?? false)
+                  : null,
+            ),
+            const Text('Shake'),
+            const SizedBox(width: 12),
+            Text('Speed', style: text.bodySmall),
+            Expanded(
+              child: Slider(
+                key: Key('shakeSpeed:${entry.id}:${g.wheel.key}'),
+                value: _shakeSpeed,
+                label: '${(_shakeSpeed * 100).round()}%',
+                onChanged: on && canShake
+                    ? (v) {
+                        setState(() => _shakeSpeed = v);
+                        if (shaking) _sendWheel(slot, true);
+                      }
+                    : null,
+              ),
+            ),
+          ],
+        ),
+        if (!g.canShake(slot))
+          Text(
+            'This gobo has no shake on the fixture.',
+            style: text.bodySmall?.copyWith(color: Colors.white54),
+          ),
+        if (g.canSpin) ...[
+          Row(
+            children: [
+              SizedBox(
+                width: 76,
+                child: Text(g.spinsWheel ? 'Wheel spin' : 'Rotate'),
+              ),
+              Text('CW', style: text.bodySmall),
+              Expanded(
+                child: Slider(
+                  key: Key('spin:${entry.id}:${g.wheel.key}'),
+                  value: spin.clamp(-1.0, 1.0),
+                  min: -1,
+                  max: 1,
+                  label: spin == 0
+                      ? 'Stop'
+                      : '${spin < 0 ? 'CW' : 'CCW'} ${(spin.abs() * 100).round()}%',
+                  onChanged: on ? (v) => _sendSpin(v, slot, shaking) : null,
+                ),
+              ),
+              Text('CCW', style: text.bodySmall),
+              IconButton(
+                tooltip: 'Stop rotation',
+                visualDensity: VisualDensity.compact,
+                iconSize: 18,
+                icon: const Icon(Icons.stop_circle_outlined),
+                onPressed: on ? () => _sendSpin(0, slot, shaking) : null,
+              ),
+            ],
+          ),
+          if (g.spinsWheel)
+            Text(
+              'This wheel has no gobo rotation; spinning scrolls the whole '
+              'wheel and replaces the gobo until you stop it.',
+              style: text.bodySmall?.copyWith(color: Colors.white54),
+            ),
+        ],
+        const SizedBox(height: 4),
+        for (var i = 0; i < control.channels.length; i++) readout(i),
+        Theme(
+          data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+          child: ExpansionTile(
+            key: Key('goboAll:${entry.id}:${g.wheel.key}'),
+            tilePadding: EdgeInsets.zero,
+            dense: true,
+            title: Text('All ranges', style: text.bodySmall),
+            children: [
+              for (final p in control.parts)
+                RangeControl(rig: rig, entry: entry, control: p, enabled: on),
+            ],
+          ),
+        ),
+      ],
+    );
   }
 }

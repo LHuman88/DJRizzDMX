@@ -140,6 +140,64 @@ void main() {
     expect(fake.engine.frames[1]![8], 32);
   });
 
+  testWidgets('gobo shake: checkbox, speed and rotate slider', (tester) async {
+    final fake = await pumpApp(tester);
+    final hybrid = FixtureLibrary.builtin()[Fixtures.focusHybrid];
+    final patched = fake.engine.state.patch.byId('focus-1')!;
+    final layout = FixtureControlLayout.of(hybrid, patched.mode);
+    final c = layout.controls.firstWhere(
+      (c) => c.label == 'Rotating Gobo Wheel',
+    );
+    expect(c.kind, ControlKind.goboShake);
+    final wheel = patched.address - 1 + c.offsets[0];
+    final rotation = patched.address - 1 + c.offsets[1];
+    const id = 'focus-1';
+    const key = 'Rotating Gobo Wheel';
+    Future<void> tap(Finder f) async {
+      await tester.ensureVisible(f);
+      await tester.pumpAndSettle();
+      await tester.tap(f);
+      await refresh(tester, fake);
+    }
+
+    // Pick gobo 4, then tick Shake: gobo 4's shake range is sent.
+    final gobo4 = hybrid.channels[key]!.capabilities.firstWhere(
+      (x) => x.type == 'WheelSlot' && x.slotNumber == 4,
+    );
+    await tap(find.byKey(Key('option:$id:$key:${gobo4.start}')));
+    expect(fake.engine.frames[1]![wheel], gobo4.midpoint);
+    await tap(find.byKey(const Key('shake:$id:$key')));
+    expect(fake.engine.frames[1]![wheel], inInclusiveRange(106, 119));
+    expect(
+      find.textContaining('= DMX ${fake.engine.frames[1]![wheel]}'),
+      findsOneWidget,
+    );
+
+    // Full speed shake.
+    await tester.drag(
+      find.byKey(const Key('shakeSpeed:$id:$key')),
+      const Offset(1000, 0),
+    );
+    await refresh(tester, fake);
+    expect(fake.engine.frames[1]![wheel], 119);
+
+    // Rotate fully CW, then stop.
+    final spin = find.byKey(const Key('spin:$id:$key'));
+    await tester.ensureVisible(spin);
+    await tester.pumpAndSettle();
+    await tester.drag(spin, const Offset(-1000, 0));
+    await refresh(tester, fake);
+    expect(fake.engine.frames[1]![rotation], 128);
+    await tap(find.byTooltip('Stop rotation').first);
+    expect(fake.engine.frames[1]![rotation], inInclusiveRange(190, 192));
+    // The gobo keeps shaking while it rotates.
+    expect(fake.engine.frames[1]![wheel], 119);
+
+    // Untick Shake: back to the plain gobo.
+    await tap(find.byKey(const Key('shake:$id:$key')));
+    expect(fake.engine.frames[1]![wheel], gobo4.midpoint);
+  });
+
   testWidgets('par colour mixer drives the emitters', (tester) async {
     final fake = await pumpApp(tester);
     await tester.tap(find.byKey(const Key('pick:par-1')));

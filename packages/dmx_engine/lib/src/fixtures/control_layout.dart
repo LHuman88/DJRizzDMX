@@ -1,3 +1,4 @@
+import 'gobo_shake.dart';
 import 'profile.dart';
 import 'render.dart';
 
@@ -46,6 +47,12 @@ enum ControlKind {
   /// prism, macros, special functions. One choice per range, plus a fader
   /// within the chosen range when the value inside it matters.
   ranges,
+
+  /// A gobo wheel that can shake its gobos: gobo buttons, a "shake"
+  /// checkbox, a shake speed slider and one CW / stop / CCW rotate slider.
+  /// The DMX values come from [ChannelControl.goboShake]. Channels: the
+  /// wheel, then its gobo rotation channel when the mode has one.
+  goboShake,
 }
 
 /// One choice on a [ControlKind.wheel] or [ControlKind.ranges] control.
@@ -92,6 +99,8 @@ class ChannelControl {
     required this.offsets,
     this.options = const [],
     this.is16Bit = false,
+    this.goboShake,
+    this.parts = const [],
   });
 
   final ControlKind kind;
@@ -112,6 +121,15 @@ class ChannelControl {
 
   /// True when the mode carries a fine byte for the (first) channel.
   final bool is16Bit;
+
+  /// For [ControlKind.goboShake]: turns gobo, shake and rotate settings
+  /// into DMX values.
+  final GoboShake? goboShake;
+
+  /// For [ControlKind.goboShake]: the plain wheel (and rotation) controls
+  /// it replaces, for every range the simple control leaves out (index
+  /// angles, wheel scroll on a rotating wheel).
+  final List<ChannelControl> parts;
 
   ChannelDef get channel => channels.first;
 
@@ -225,6 +243,8 @@ class FixtureControlLayout {
       ));
     }
 
+    _mergeGoboShake(controls);
+
     final groups = <ControlGroup>[
       for (final section in ControlSection.values)
         if (controls.any((c) => c.section == section))
@@ -238,6 +258,59 @@ class FixtureControlLayout {
       g.controls.sort((a, b) => a.offsets.first.compareTo(b.offsets.first));
     }
     return FixtureControlLayout._(profile, mode, groups);
+  }
+
+  /// Replaces each gobo wheel that can shake (and the gobo rotation
+  /// channel that goes with it) by one [ControlKind.goboShake] control.
+  static void _mergeGoboShake(List<ChannelControl> controls) {
+    bool single(ChannelControl c) =>
+        c.channels.length == 1 &&
+        (c.kind == ControlKind.wheel || c.kind == ControlKind.ranges);
+    final wheels = [
+      for (final c in controls)
+        if (single(c) &&
+            c.kind == ControlKind.wheel &&
+            c.section == ControlSection.gobo &&
+            GoboShake.hasShake(c.channel))
+          c,
+    ];
+    if (wheels.isEmpty) return;
+    final rotations = [
+      for (final c in controls)
+        if (single(c) &&
+            c.channel.capabilities.isNotEmpty &&
+            c.channel.capabilities.every((x) => x.type == 'WheelSlotRotation'))
+          c,
+    ];
+    final used = <ChannelControl>{};
+    for (final w in wheels) {
+      final free = [
+        for (final r in rotations)
+          if (!used.contains(r)) r,
+      ];
+      final pairedDef = GoboShake.pairRotation(
+          w.channel,
+          [for (final r in free) r.channel],
+          [for (final x in wheels) x.channel]);
+      final model = GoboShake.of(w.channel, rotation: pairedDef);
+      if (model == null) continue;
+      final rot = model.rotation == null
+          ? null
+          : free.firstWhere((r) => identical(r.channel, model.rotation));
+      if (rot != null) used.add(rot);
+      final merged = ChannelControl(
+        kind: ControlKind.goboShake,
+        section: ControlSection.gobo,
+        label: w.label,
+        channels: [w.channel, if (rot != null) rot.channel],
+        offsets: [w.offsets.first, if (rot != null) rot.offsets.first],
+        options: w.options,
+        goboShake: model,
+        parts: [w, if (rot != null) rot],
+      );
+      controls[controls.indexOf(w)] = merged;
+      if (rot != null) controls.remove(rot);
+    }
   }
 
   static ChannelControl _channelControl(FixtureProfile profile, ChannelDef c,

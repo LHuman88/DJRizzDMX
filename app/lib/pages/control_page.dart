@@ -229,6 +229,10 @@ double _estimateHeight(ControlGroup group, double width) {
       case ControlKind.wheel:
         final slots = c.options.where((o) => o.isSlot).length;
         h += (slots / perRow).ceil() * 38 + 44;
+      case ControlKind.goboShake:
+        final slots = c.options.where((o) => o.isSlot).length;
+        h +=
+            (slots / perRow).ceil() * 38 + 2 * 44 + c.channels.length * 18 + 40;
       case ControlKind.ranges:
         h += c.options.length <= 8
             ? (c.options.length / perRow).ceil() * 38

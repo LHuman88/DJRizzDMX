@@ -108,6 +108,7 @@ The app needs six capabilities: patch, control, program, play back, sync to musi
 | Patch | Fixture groups (e.g. "Movers", "Uplights") and a visual stage layout for selecting fixtures | Must |
 | Patch | Invert/swap pan and tilt per fixture; pan/tilt soft limits so beams stay off the audience | Must |
 | Live control | Programmer with attribute pickers: intensity, colour (RGB picker mapped to each fixture's emitters or colour wheel), position (XY pad), gobo, prism, focus, zoom, strobe | Must |
+| Live control | Simple gobo shake control for every gobo wheel that can shake (Focus Hybrid rotating and static wheels, Hydro Beam X12, Hydro Spot 1): gobo buttons, a **Shake** checkbox, a shake speed slider (slow to fast), and one rotate slider with CW on the left, stop in the centre and CCW on the right. The app works out the DMX value from the selected gobo's shake range in the fixture profile, and shows the DMX channel and value being sent for each channel. Rotate drives the gobo rotation channel when the fixture has one; on a wheel without one it scrolls the whole wheel and says so. Every other range (index angles, wheel scroll) stays available under "All ranges" | Must |
 | Live control | Grand master, blackout, flash/solo buttons, per-group masters | Must |
 | Effects | Built-in effect engine: dimmer chase, colour chase, pan/tilt shapes (circle, figure-8, sweep) with speed, size, phase spread across a group | Must |
 | Programming | Record scenes/presets (position, colour, gobo palettes) and cues; cue lists with fade/delay times; chases | Must |

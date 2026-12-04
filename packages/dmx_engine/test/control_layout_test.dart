@@ -21,7 +21,9 @@ void main() {
           for (final o in c.offsets) {
             expect(covered.add(o), isTrue, reason: 'offset $o twice');
           }
-          if (c.kind == ControlKind.wheel || c.kind == ControlKind.ranges) {
+          if (c.kind == ControlKind.wheel ||
+              c.kind == ControlKind.ranges ||
+              c.kind == ControlKind.goboShake) {
             expect(c.options, isNotEmpty, reason: c.label);
             for (final o in c.options) {
               expect(o.label, isNotEmpty);
@@ -77,7 +79,9 @@ void main() {
     expect(control(l, 'Zoom').kind, ControlKind.fader);
     expect(control(l, 'Zoom').section, ControlSection.beam);
     expect(control(l, 'Rotating Gobo Wheel').section, ControlSection.gobo);
-    expect(control(l, 'Gobo Rotation').section, ControlSection.gobo);
+    expect(control(l, 'Rotating Gobo Wheel').kind, ControlKind.goboShake);
+    // Gobo rotation is folded into the rotating wheel's shake control.
+    expect(l.controls.any((c) => c.label == 'Gobo Rotation'), isFalse);
     expect(control(l, 'Prism 1 Macros').section, ControlSection.prism);
     expect(control(l, 'Special Functions').isProtected, isTrue);
   });
