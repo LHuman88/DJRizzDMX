@@ -52,12 +52,16 @@ class FakeConnection implements EngineConnection {
 Future<FakeConnection> pumpApp(
   WidgetTester tester, {
   Size size = const Size(1400, 1000),
+  Future<EventStore> Function()? openStore,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final fake = FakeConnection();
-  await tester.pumpWidget(DJRizzApp(connect: () async => fake));
+  await tester.pumpWidget(
+    DJRizzApp(connect: () async => fake, openStore: openStore),
+  );
+  await tester.pump();
   await tester.pump();
   return fake;
 }
@@ -71,7 +75,7 @@ void main() {
   testWidgets('drives the engine and shows the outputs', (tester) async {
     final fake = await pumpApp(tester);
 
-    expect(find.text('DJRizzDMX'), findsOneWidget);
+    expect(find.textContaining('DJRizzDMX'), findsOneWidget);
     expect(fake.sent.first, isA<SetPatch>());
 
     // Full intensity on the first fixture (Focus Hybrid).

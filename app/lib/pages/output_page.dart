@@ -4,8 +4,6 @@ import 'package:material_ui/material_ui.dart';
 import '../rig_controller.dart';
 import '../widgets/dmx_monitor.dart';
 
-enum OutputMode { simulator, artNet, sacn }
-
 /// Where DMX goes, the grand master, and both universes live.
 class OutputPage extends StatefulWidget {
   const OutputPage({super.key, required this.rig, this.highlightId});
@@ -20,9 +18,7 @@ class OutputPage extends StatefulWidget {
 }
 
 class _OutputPageState extends State<OutputPage> {
-  static OutputMode _mode = OutputMode.simulator;
-  static String _hostText = '192.168.0.10';
-  late final _host = TextEditingController(text: _hostText);
+  late final _host = TextEditingController(text: widget.rig.output.host);
 
   @override
   void dispose() {
@@ -30,13 +26,12 @@ class _OutputPageState extends State<OutputPage> {
     super.dispose();
   }
 
-  void _applyOutput() {
-    final host = _hostText = _host.text.trim();
-    widget.rig.engine.setOutputs([
-      const LoopbackOutput(),
-      if (_mode == OutputMode.artNet) ArtNetOutput(host: host),
-      if (_mode == OutputMode.sacn) SacnOutput(host: host),
-    ]);
+  /// Output settings are part of the event, so they are saved with it.
+  void _applyOutput({OutputProtocol? protocol}) {
+    final rig = widget.rig;
+    rig.setOutput(
+      rig.output.copyWith(protocol: protocol, host: _host.text.trim()),
+    );
   }
 
   Set<int> _addresses(int universe) {
@@ -54,19 +49,19 @@ class _OutputPageState extends State<OutputPage> {
     final controls = <Widget>[
       Text('Output', style: text.titleMedium),
       const SizedBox(height: 8),
-      SegmentedButton<OutputMode>(
+      SegmentedButton<OutputProtocol>(
         segments: const [
-          ButtonSegment(value: OutputMode.simulator, label: Text('Simulator')),
-          ButtonSegment(value: OutputMode.artNet, label: Text('Art-Net')),
-          ButtonSegment(value: OutputMode.sacn, label: Text('sACN')),
+          ButtonSegment(
+            value: OutputProtocol.simulator,
+            label: Text('Simulator'),
+          ),
+          ButtonSegment(value: OutputProtocol.artNet, label: Text('Art-Net')),
+          ButtonSegment(value: OutputProtocol.sacn, label: Text('sACN')),
         ],
-        selected: {_mode},
-        onSelectionChanged: (sel) {
-          setState(() => _mode = sel.first);
-          _applyOutput();
-        },
+        selected: {rig.output.protocol},
+        onSelectionChanged: (sel) => _applyOutput(protocol: sel.first),
       ),
-      if (_mode != OutputMode.simulator) ...[
+      if (rig.output.protocol != OutputProtocol.simulator) ...[
         const SizedBox(height: 8),
         TextField(
           controller: _host,

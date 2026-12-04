@@ -52,6 +52,34 @@ class RigController extends ChangeNotifier {
   double master = 1;
   bool blackout = false;
 
+  // The event: everything that is saved in a .djevent file besides the
+  // patch. Live programmer values (above) are not saved; scenes are.
+  String eventId = ShowEvent.newId();
+  String eventName = 'Untitled event';
+  String eventNotes = '';
+  DateTime eventCreated = DateTime.now().toUtc();
+  OutputSettings output = const OutputSettings();
+  Venue venue = Venue.room(width: 10, depth: 12, height: 4);
+  final Map<String, FixturePlacement> _placements = {};
+  List<Scene> _scenes = [];
+  Map<String, dynamic> _extensions = const {};
+
+  /// True when the event has changes that are not in its file.
+  bool dirty = false;
+
+  /// Bumped on every change to saved data, so autosave can tell.
+  int revision = 0;
+
+  List<Scene> get scenes => List.unmodifiable(_scenes);
+
+  FixturePlacement? placement(String id) => _placements[id];
+
+  void _eventChanged() {
+    dirty = true;
+    revision++;
+    notifyListeners();
+  }
+
   /// The live patch (what the engine is using).
   List<FixturePatchEntry> get patch => List.unmodifiable(_patch);
 
@@ -85,8 +113,15 @@ class RigController extends ChangeNotifier {
   List<PatchIssue> applyPatch(List<FixturePatchEntry> entries) {
     final issues = validator.validate(entries);
     if (issues.isNotEmpty) return issues;
+    final changed =
+        entries.length != _patch.length ||
+        [
+          for (var i = 0; i < entries.length; i++)
+            entries[i].toJson().toString() != _patch[i].toJson().toString(),
+        ].any((c) => c);
     _patch = List.of(entries);
     _manual.removeWhere((id, _) => entry(id) == null);
+    _placements.removeWhere((id, _) => entry(id) == null);
     engine.send(SetPatch(_patch));
     // The engine drops state for removed fixtures but keeps the rest; resend
     // so a fixture that changed mode picks up channels it didn't have.
@@ -94,7 +129,11 @@ class RigController extends ChangeNotifier {
       final m = _manual[e.id];
       if (m != null && !m.isEmpty) _resend(e.id, m);
     }
-    notifyListeners();
+    if (changed) {
+      _eventChanged();
+    } else {
+      notifyListeners();
+    }
     return const [];
   }
 
@@ -213,6 +252,201 @@ class RigController extends ChangeNotifier {
   void setBlackout(bool on) {
     blackout = on;
     engine.send(SetBlackout(on));
+    notifyListeners();
+  }
+
+  // ---- Output ----
+
+  void setOutput(OutputSettings settings) {
+    output = settings;
+    engine.setOutputs(settings.configs);
+    _eventChanged();
+  }
+
+  // ---- Event details, venue and placements ----
+
+  void setEventDetails({String? name, String? notes}) {
+    if (name != null) eventName = name;
+    if (notes != null) eventNotes = notes;
+    _eventChanged();
+  }
+
+  void setVenue(Venue v) {
+    venue = v;
+    _eventChanged();
+  }
+
+  /// Sets (or with null, clears) where fixture [id] sits in the venue.
+  void setPlacement(String id, FixturePlacement? p) {
+    if (p == null) {
+      _placements.remove(id);
+    } else {
+      _placements[id] = p;
+    }
+    _eventChanged();
+  }
+
+  /// Points fixture [id] at [target] in the venue. Returns false if the
+  /// fixture has no placement or can't reach the point.
+  bool aimAt(String id, Vec3 target) {
+    final p = _placements[id];
+    if (p == null) return false;
+    final m = manual(id);
+    final from = m.pan != null && m.tilt != null
+        ? (pan: m.pan!, tilt: m.tilt!)
+        : null;
+    final aim = p.aimAt(target, from: from);
+    if (aim == null) return false;
+    setPanTilt(id, aim.pan, aim.tilt);
+    return true;
+  }
+
+  // ---- Scenes ----
+
+  Map<String, FixtureLook> _currentLooks() => {
+    for (final e in _patch)
+      if (_manual[e.id] case final m? when !m.isEmpty)
+        e.id: FixtureLook(
+          intensity: m.intensity,
+          color: m.color,
+          pan: m.pan,
+          tilt: m.tilt,
+          channels: Map.of(m.raw),
+          fine: Map.of(m.fine),
+        ),
+  };
+
+  /// Stores what every fixture is doing right now as a new scene.
+  Scene captureScene(String name) {
+    final scene = Scene(
+      id: ShowEvent.newId().substring(0, 12),
+      name: name,
+      looks: _currentLooks(),
+    );
+    _scenes = [..._scenes, scene];
+    _eventChanged();
+    return scene;
+  }
+
+  /// Replaces the looks in scene [id] with what the rig is doing now.
+  void updateScene(String id) {
+    _scenes = [
+      for (final s in _scenes)
+        s.id == id ? s.copyWith(looks: _currentLooks()) : s,
+    ];
+    _eventChanged();
+  }
+
+  void renameScene(String id, String name) {
+    _scenes = [
+      for (final s in _scenes) s.id == id ? s.copyWith(name: name) : s,
+    ];
+    _eventChanged();
+  }
+
+  void deleteScene(String id) {
+    _scenes = [
+      for (final s in _scenes)
+        if (s.id != id) s,
+    ];
+    _eventChanged();
+  }
+
+  /// Puts the rig into scene [id]: fixtures in the scene take its look,
+  /// everything else goes back to default. Looks with an aim target are
+  /// re-aimed from the fixture's current placement.
+  void recallScene(String id) {
+    final scene = _scenes.where((s) => s.id == id).firstOrNull;
+    if (scene == null) return;
+    for (final e in _patch) {
+      _manual.remove(e.id);
+      engine.send(
+        SetFixtureState(
+          e.id,
+          FixtureUpdate(clear: FixtureAttribute.values.toSet()),
+        ),
+      );
+      final look = scene.looks[e.id];
+      if (look == null) continue;
+      var pan = look.pan, tilt = look.tilt;
+      final place = _placements[e.id];
+      if (look.aimTarget != null && place != null) {
+        final from = pan != null && tilt != null
+            ? (pan: pan, tilt: tilt)
+            : null;
+        final aim = place.aimAt(look.aimTarget!, from: from);
+        if (aim != null) (pan, tilt) = (aim.pan, aim.tilt);
+      }
+      final m = manual(e.id)
+        ..intensity = look.intensity
+        ..color = look.color
+        ..pan = pan
+        ..tilt = tilt;
+      m.raw.addAll(look.channels);
+      m.fine.addAll(look.fine);
+      _resend(e.id, m);
+    }
+    notifyListeners();
+  }
+
+  // ---- Save and load ----
+
+  /// The event as it stands, ready to save.
+  ShowEvent toEvent() => ShowEvent(
+    id: eventId,
+    name: eventName,
+    notes: eventNotes,
+    createdAt: eventCreated,
+    modifiedAt: DateTime.now(),
+    fixtures: [
+      for (final e in _patch) EventFixture(e, placement: _placements[e.id]),
+    ],
+    output: output,
+    venue: venue,
+    scenes: _scenes,
+    extensions: _extensions,
+  );
+
+  /// Replaces the rig with [event]. If its patch doesn't validate against
+  /// this app's fixture library, nothing changes and the problems are
+  /// returned.
+  List<PatchIssue> loadEvent(ShowEvent event, {bool dirty = false}) {
+    final issues = validator.validate(event.patch);
+    if (issues.isNotEmpty) return issues;
+    for (final e in _patch) {
+      engine.send(
+        SetFixtureState(
+          e.id,
+          FixtureUpdate(clear: FixtureAttribute.values.toSet()),
+        ),
+      );
+    }
+    _manual.clear();
+    _patch = List.of(event.patch);
+    engine.send(SetPatch(_patch));
+    eventId = event.id;
+    eventName = event.name;
+    eventNotes = event.notes;
+    eventCreated = event.createdAt;
+    venue = event.venue;
+    _placements
+      ..clear()
+      ..addAll({for (final f in event.fixtures) f.id: ?f.placement});
+    _scenes = List.of(event.scenes);
+    _extensions = event.extensions;
+    output = event.output;
+    engine.setOutputs(output.configs);
+    this.dirty = dirty;
+    revision++;
+    notifyListeners();
+    return const [];
+  }
+
+  /// Marks the event as saved under [event]'s id and times.
+  void markSaved(ShowEvent event) {
+    eventId = event.id;
+    eventCreated = event.createdAt;
+    dirty = false;
     notifyListeners();
   }
 
