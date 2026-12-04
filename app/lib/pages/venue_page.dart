@@ -1,0 +1,511 @@
+import 'dart:math' as math;
+
+import 'package:dmx_engine/dmx_engine.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../rig_controller.dart';
+
+/// Factory pan/tilt travel for the target fixtures (Focus Hybrid and Hydro
+/// Spot 1 can be switched to 630° pan in their menus).
+const _defaultRanges = {
+  Fixtures.focusHybrid: (540.0, 270.0),
+  Fixtures.hydroSpot1: (540.0, 270.0),
+  Fixtures.hydroBeamX12: (540.0, 270.0),
+};
+
+/// The venue: room size, a top-down plan, and where each fixture sits and
+/// which way it faces. This is the groundwork for aiming beams at places in
+/// the room instead of at pan/tilt numbers.
+class VenuePage extends StatelessWidget {
+  const VenuePage({super.key, required this.rig});
+
+  final RigController rig;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final size = rig.venue.roomSize;
+    final room = [
+      Text('Room', style: text.titleMedium),
+      const SizedBox(height: 4),
+      const Text(
+        'Metres. The origin is on the floor at the front centre of the DJ '
+        'booth: X is to the DJ\'s right, Y is forward into the room, Z is up.',
+      ),
+      const SizedBox(height: 8),
+      if (size == null)
+        const Text('This venue has a custom layout.')
+      else
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final (key, label, value) in [
+              ('width', 'Width', size.width),
+              ('depth', 'Depth', size.depth),
+              ('height', 'Height', size.height),
+              ('behind', 'Back wall behind DJ', size.behindDj),
+            ])
+              SizedBox(
+                width: 150,
+                child: NumberField(
+                  key: Key('room-$key'),
+                  label: label,
+                  value: value,
+                  onChanged: (v) {
+                    if (v <= 0 && key != 'behind') return;
+                    final s = rig.venue.roomSize!;
+                    rig.setVenue(
+                      Venue.room(
+                        name: rig.venue.name,
+                        width: key == 'width' ? v : s.width,
+                        depth: key == 'depth' ? v : s.depth,
+                        height: key == 'height' ? v : s.height,
+                        behindDj: key == 'behind' ? v : s.behindDj,
+                      ).copyWith(zones: rig.venue.zones),
+                    );
+                  },
+                ),
+              ),
+          ],
+        ),
+      const SizedBox(height: 16),
+      AspectRatio(
+        aspectRatio: size == null ? 1 : math.max(0.5, size.width / size.depth),
+        child: CustomPaint(painter: _PlanPainter(rig)),
+      ),
+    ];
+
+    final fixtures = [
+      Text('Fixture positions', style: text.titleMedium),
+      const SizedBox(height: 4),
+      const Text(
+        'Position is the point where pan and tilt cross. Heading is the way '
+        'the fixture\'s front faces (0 = into the room, 90 = DJ\'s right). '
+        'Pan zero and tilt zero are the values where the beam points along '
+        'the heading and straight out of the base.',
+      ),
+      for (final e in rig.patch) _PlacementCard(rig: rig, entry: e),
+    ];
+
+    return LayoutBuilder(
+      builder: (context, box) {
+        if (box.maxWidth >= 900) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 420,
+                child: ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: room,
+                ),
+              ),
+              const VerticalDivider(width: 1),
+              Expanded(
+                child: ListView(
+                  key: const Key('venue-fixtures'),
+                  padding: const EdgeInsets.all(16),
+                  children: fixtures,
+                ),
+              ),
+            ],
+          );
+        }
+        return ListView(
+          key: const Key('venue-fixtures'),
+          padding: const EdgeInsets.all(16),
+          children: [...room, const Divider(height: 32), ...fixtures],
+        );
+      },
+    );
+  }
+}
+
+enum _Mount { upright, hung, custom }
+
+class _PlacementCard extends StatelessWidget {
+  const _PlacementCard({required this.rig, required this.entry});
+
+  final RigController rig;
+  final FixturePatchEntry entry;
+
+  bool get _moves =>
+      rig.modeOf(entry).slots.any((s) => s?.channel.role == ChannelRole.pan);
+
+  FixturePlacement _default() {
+    final (pan, tilt) = _defaultRanges[entry.profileKey] ?? (540.0, 270.0);
+    return FixturePlacement(
+      position: const Vec3(0, 0, 2),
+      panRangeDeg: pan,
+      tiltRangeDeg: tilt,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = rig.placement(entry.id);
+    final id = entry.id;
+    void set(FixturePlacement n) => rig.setPlacement(id, n);
+    final mount = switch (p?.orientation) {
+      FixtureOrientation(pitch: 0.0, roll: 0.0) => _Mount.upright,
+      FixtureOrientation(pitch: 0.0, roll: 180.0) => _Mount.hung,
+      _ => _Mount.custom,
+    };
+
+    Widget num(
+      String key,
+      String label,
+      double value,
+      void Function(double) f, {
+      double width = 110,
+    }) => SizedBox(
+      width: width,
+      child: NumberField(
+        key: Key('place:$id:$key'),
+        label: label,
+        value: value,
+        onChanged: f,
+      ),
+    );
+
+    return Card(
+      margin: const EdgeInsets.only(top: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    entry.label,
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                ),
+                const Text('Placed'),
+                Switch(
+                  key: Key('place:$id'),
+                  value: p != null,
+                  onChanged: (on) =>
+                      rig.setPlacement(id, on ? _default() : null),
+                ),
+              ],
+            ),
+            if (p != null) ...[
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  num('x', 'X (m)', p.position.x, (v) {
+                    set(
+                      p.copyWith(position: Vec3(v, p.position.y, p.position.z)),
+                    );
+                  }),
+                  num('y', 'Y (m)', p.position.y, (v) {
+                    set(
+                      p.copyWith(position: Vec3(p.position.x, v, p.position.z)),
+                    );
+                  }),
+                  num('z', 'Z height (m)', p.position.z, (v) {
+                    set(
+                      p.copyWith(position: Vec3(p.position.x, p.position.y, v)),
+                    );
+                  }),
+                  num('yaw', 'Heading (°)', p.orientation.yaw, (v) {
+                    final o = p.orientation;
+                    set(
+                      p.copyWith(
+                        orientation: FixtureOrientation(
+                          yaw: v,
+                          pitch: o.pitch,
+                          roll: o.roll,
+                        ),
+                      ),
+                    );
+                  }),
+                  DropdownButton<_Mount>(
+                    key: Key('place:$id:mount'),
+                    value: mount,
+                    items: const [
+                      DropdownMenuItem(
+                        value: _Mount.upright,
+                        child: Text('Upright'),
+                      ),
+                      DropdownMenuItem(value: _Mount.hung, child: Text('Hung')),
+                      DropdownMenuItem(
+                        value: _Mount.custom,
+                        child: Text('Custom'),
+                      ),
+                    ],
+                    onChanged: (m) {
+                      final yaw = p.orientation.yaw;
+                      if (m == _Mount.upright) {
+                        set(
+                          p.copyWith(
+                            orientation: FixtureOrientation.upright(yaw),
+                          ),
+                        );
+                      } else if (m == _Mount.hung) {
+                        set(
+                          p.copyWith(orientation: FixtureOrientation.hung(yaw)),
+                        );
+                      }
+                    },
+                  ),
+                  if (mount == _Mount.custom) ...[
+                    num('pitch', 'Pitch (°)', p.orientation.pitch, (v) {
+                      final o = p.orientation;
+                      set(
+                        p.copyWith(
+                          orientation: FixtureOrientation(
+                            yaw: o.yaw,
+                            pitch: v,
+                            roll: o.roll,
+                          ),
+                        ),
+                      );
+                    }),
+                    num('roll', 'Roll (°)', p.orientation.roll, (v) {
+                      final o = p.orientation;
+                      set(
+                        p.copyWith(
+                          orientation: FixtureOrientation(
+                            yaw: o.yaw,
+                            pitch: o.pitch,
+                            roll: v,
+                          ),
+                        ),
+                      );
+                    }),
+                  ],
+                ],
+              ),
+              if (_moves) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    num(
+                      'panZero',
+                      'Pan zero (0–1)',
+                      p.panZero,
+                      (v) => set(p.copyWith(panZero: v.clamp(0, 1))),
+                    ),
+                    num(
+                      'tiltZero',
+                      'Tilt zero (0–1)',
+                      p.tiltZero,
+                      (v) => set(p.copyWith(tiltZero: v.clamp(0, 1))),
+                    ),
+                    num('panRange', 'Pan range (°)', p.panRangeDeg, (v) {
+                      if (v > 0) set(p.copyWith(panRangeDeg: v));
+                    }),
+                    num('tiltRange', 'Tilt range (°)', p.tiltRangeDeg, (v) {
+                      if (v > 0) set(p.copyWith(tiltRangeDeg: v));
+                    }),
+                    FilterChip(
+                      label: const Text('Pan reversed'),
+                      selected: p.panReversed,
+                      onSelected: (v) => set(p.copyWith(panReversed: v)),
+                    ),
+                    FilterChip(
+                      label: const Text('Tilt reversed'),
+                      selected: p.tiltReversed,
+                      onSelected: (v) => set(p.copyWith(tiltReversed: v)),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    const Text('Aim test:'),
+                    for (final (sid, label) in const [
+                      ('floor', 'Floor centre'),
+                      ('wall-front', 'Front wall'),
+                      ('wall-left', 'Left wall'),
+                      ('wall-right', 'Right wall'),
+                    ])
+                      if (rig.venue.surface(sid) case final s?)
+                        OutlinedButton(
+                          key: Key('aim:$id:$sid'),
+                          onPressed: () {
+                            if (!rig.aimAt(id, s.centre)) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    '${entry.label} cannot reach '
+                                    'the ${label.toLowerCase()}',
+                                  ),
+                                ),
+                              );
+                            }
+                          },
+                          child: Text(label),
+                        ),
+                  ],
+                ),
+              ],
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A number text field that takes edits as you type and follows outside
+/// changes when it isn't being edited.
+class NumberField extends StatefulWidget {
+  const NumberField({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final String label;
+  final double value;
+  final ValueChanged<double> onChanged;
+
+  @override
+  State<NumberField> createState() => _NumberFieldState();
+}
+
+class _NumberFieldState extends State<NumberField> {
+  late final _ctl = TextEditingController(text: _fmt(widget.value));
+  final _focus = FocusNode();
+
+  static String _fmt(double v) {
+    final s = v.toStringAsFixed(3);
+    return s.contains('.')
+        ? s.replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '')
+        : s;
+  }
+
+  @override
+  void didUpdateWidget(NumberField old) {
+    super.didUpdateWidget(old);
+    if (!_focus.hasFocus && double.tryParse(_ctl.text) != widget.value) {
+      _ctl.text = _fmt(widget.value);
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => TextField(
+    controller: _ctl,
+    focusNode: _focus,
+    keyboardType: const TextInputType.numberWithOptions(
+      signed: true,
+      decimal: true,
+    ),
+    decoration: InputDecoration(labelText: widget.label, isDense: true),
+    onChanged: (t) {
+      final v = double.tryParse(t.trim());
+      if (v != null && v.isFinite) widget.onChanged(v);
+    },
+  );
+}
+
+/// Top-down plan: room outline, the DJ origin, and each placed fixture with
+/// an arrow for its heading.
+class _PlanPainter extends CustomPainter {
+  _PlanPainter(this.rig) : _revision = rig.revision;
+
+  final RigController rig;
+  final int _revision;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final floor = rig.venue.surface('floor');
+    final placed = [
+      for (final e in rig.patch)
+        if (rig.placement(e.id) case final p?) (e, p),
+    ];
+    // Bounds in venue metres.
+    var minX = -5.0, maxX = 5.0, minY = -1.0, maxY = 11.0;
+    if (floor != null) {
+      minX = floor.origin.x;
+      maxX = floor.origin.x + floor.u.x;
+      minY = floor.origin.y;
+      maxY = floor.origin.y + floor.v.y;
+    }
+    for (final (_, p) in placed) {
+      minX = math.min(minX, p.position.x - 0.5);
+      maxX = math.max(maxX, p.position.x + 0.5);
+      minY = math.min(minY, p.position.y - 0.5);
+      maxY = math.max(maxY, p.position.y + 0.5);
+    }
+    const pad = 16.0;
+    final scale = math.min(
+      (size.width - 2 * pad) / (maxX - minX),
+      (size.height - 2 * pad) / (maxY - minY),
+    );
+    // Y forward is drawn up the screen, so the DJ is at the bottom.
+    Offset at(double x, double y) => Offset(
+      pad + (x - minX) * scale,
+      size.height - pad - (y - minY) * scale,
+    );
+
+    final line = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2
+      ..color = Colors.white54;
+    if (floor != null) {
+      canvas.drawRect(
+        Rect.fromPoints(
+          at(floor.origin.x, floor.origin.y),
+          at(floor.origin.x + floor.u.x, floor.origin.y + floor.v.y),
+        ),
+        line,
+      );
+    }
+    // DJ reference point.
+    final dj = at(0, 0);
+    canvas.drawCircle(dj, 5, Paint()..color = Colors.amberAccent);
+    _label(canvas, 'DJ', dj + const Offset(8, -6), Colors.amberAccent);
+
+    for (final (e, p) in placed) {
+      final c = at(p.position.x, p.position.y);
+      final front = p.orientation.toVenue(const Vec3(0, 1, 0));
+      final tip = at(
+        p.position.x + front.x * 0.8,
+        p.position.y + front.y * 0.8,
+      );
+      final paint = Paint()
+        ..color = Colors.purpleAccent
+        ..strokeWidth = 3;
+      canvas.drawLine(c, tip, paint);
+      canvas.drawCircle(c, 7, paint);
+      _label(canvas, e.label, c + const Offset(10, 4), Colors.white);
+    }
+  }
+
+  void _label(Canvas canvas, String s, Offset at, Color color) {
+    final tp = TextPainter(
+      text: TextSpan(
+        text: s,
+        style: TextStyle(color: color, fontSize: 12),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    tp.paint(canvas, at);
+  }
+
+  @override
+  bool shouldRepaint(_PlanPainter old) => old._revision != _revision;
+}

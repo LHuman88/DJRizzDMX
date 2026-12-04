@@ -1,5 +1,5 @@
 /// DJRizzDMX engine: DMX frame loop, Art-Net and sACN output, fixture
-/// profiles and rendering. Pure Dart; no Flutter dependency.
+/// profiles and rendering, event files and the venue model. Pure Dart; no Flutter dependency.
 library;
 
 export 'src/engine/commands.dart';
@@ -16,4 +16,9 @@ export 'src/output/sinks.dart';
 export 'src/protocols/artnet.dart';
 export 'src/protocols/sacn.dart';
 export 'src/simulator/demo_rig.dart';
+export 'src/show/event.dart';
+export 'src/show/event_store.dart';
+export 'src/show/scene.dart';
 export 'src/simulator/virtual_node.dart';
+export 'src/venue/geometry.dart';
+export 'src/venue/venue.dart';

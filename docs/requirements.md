@@ -1,6 +1,6 @@
 # DJRizzDMX – High-Level Requirements
 
-Draft, Nov 30, 2026. The living version is the shared Claude Doc; this file is a snapshot for the repo.
+Draft, Nov 30, 2026; events and venue model added Dec 4, 2026. The living version is the shared Claude Doc; this file is a snapshot for the repo.
 
 ## Purpose and scope
 
@@ -10,7 +10,7 @@ DJRizzDMX is a lighting controller that runs a small mobile DJ rig of four fixtu
 
 - Control the four target fixtures with no manual channel math: pick a fixture, pick its mode, set its address, done.
 - Three ways to run a gig: live busking (faders, colour/position pickers, effects, flash buttons), programmed cues/chases synced to music (tap tempo, MIDI clock, audio beat detection), and an Auto Show autopilot that runs the rig from live audio.
-- Same show file opens on PC and iPad; the iPad works as a standalone controller or as a wireless remote for the PC.
+- Same event file opens on PC and iPad; the iPad works as a standalone controller or as a wireless remote for the PC.
 - Output over USB DMX on PC and over the network (Art-Net/sACN) on every platform.
 - Ability to add other fixtures in the future.
 - Should (v1): recognise the music and think ahead, using Claude to shape the live lighting design. Recognition either by listening or by monitoring a Spotify playlist on the PC.
@@ -39,7 +39,7 @@ Windows is the primary platform and the only one that should drive a USB DMX don
 
 **Platform requirements**
 
-- One show file format, readable on every platform, so a show programmed on the PC runs on the iPad.
+- One event file format, readable on every platform, so an event programmed on the PC runs on the iPad.
 - Touch-first UI (large targets, no hover-only actions) that also works with mouse, keyboard shortcuts and MIDI.
 - Run fully offline at a venue; no cloud account required to perform.
 - When the iPad is a remote, the PC stays the single source of DMX output so two devices never fight over the same universe.
@@ -138,9 +138,72 @@ The app needs seven capabilities: patch, control, program, play back, sync to mu
 | Lamp control | Lamp on/off/reset commands for the discharge-lamp Hydro Beam X12, with a confirmation and a cooldown timer | Must |
 | Remote | iPad as remote for the PC over Wi-Fi | Should |
 | RDM | Discover fixtures and set address/mode remotely | Could |
-| Show files | Save/load/autosave; export/import between PC and iPad | Must |
+| Events | Save and open an event file holding the patch, each fixture's place and orientation in the venue, the venue layout, output settings and scenes; autosave for crash recovery; copy between PC and iPad | Must |
+| Venue | Room model (walls, floor, ceiling, zones) and per-fixture position and zero orientation, with a top-down plan | Must |
+| Venue | Aim a fixture at a point in the room (walls, floor) from its placement | Should |
+| AI aiming | An AI designer that knows the room and the rig, points and fires fixtures at walls and the floor, and adjusts zoom and focus to keep gobos tight as beams move | Could (v2) |
 | Licensing | No subscription or online licence check needed to perform; works fully offline (online features such as music recognition are optional extras) | Must |
 | Later | Per-track scripted shows from analysed audio files; Serato/Engine/rekordbox integrations; LLM "describe the vibe" assistant; camera feedback with Claude, in this order: (1) setup check, flashing each fixture to confirm its address, wiring and DMX mode; (2) auto-calibration of fixture positions and pan/tilt mapping; (3) live critique and adjustment of looks, e.g. too dark, or beams in the crowd's eyes | Could (v2) |
+
+## Events, venue model and AI aiming
+
+An **event** is one gig: the rig as patched for it, the room, how to reach the DMX node there, and the looks built for it. Saving an event and opening it on another night (or on the iPad) must bring back everything except the live programmer.
+
+**What an event file holds**
+
+| Part | Contents |
+| --- | --- |
+| Header | `format: "djrizzdmx.event"`, `schemaVersion`, `savedBy` (app name and version), event id (random 128-bit), name, notes, created and modified times (UTC, ISO 8601) |
+| Fixtures | For each fixture: id, label, profile key, DMX mode, universe, start address, pan/tilt invert, and an optional venue placement (below) |
+| Output | Protocol (simulator, Art-Net, sACN), node IP, universe-to-port mapping |
+| Venue | Name, units (metres only), axis convention, surfaces, zones |
+| Scenes | Id, name, fade time, and per-fixture looks: intensity, colour, pan/tilt, an optional aim target in the room, raw channel values (gobo, prism, zoom, focus and so on) with fine bytes |
+| Extensions | Anything this version doesn't recognise, kept and written back unchanged |
+
+**File format best practices**
+
+- One UTF-8 JSON file per event, extension `.djevent`, pretty-printed so it diffs and can be read by hand or by an AI. It may become a zip container later if events carry pictures (venue photos, a floor plan); the `format` tag would change with it.
+- Every file names its format and schema version. The app upgrades older files step by step through a chain of migrations (schema n to n+1) on open, and refuses files from a newer schema with a clear "update the app" message instead of guessing.
+- Unknown fields are kept and written back, so a file saved by a newer minor version or a plug-in doesn't lose data when an older app saves it.
+- Saves are atomic: write a temporary file, then rename it over the old one, keeping the previous version as `.bak`. A crash or full disk mid-save can never leave a half-written event.
+- Autosave a recovery copy a couple of seconds after every change and when the app goes to the background or closes; on start, restore it (including whether it had unsaved changes).
+- Fixtures are referred to by stable ids, not by address, so scenes survive re-addressing and mode changes. Profiles are referenced by key; a later version should embed any custom (non-built-in) profiles so the file opens on a device that doesn't have them.
+- Files load with structural validation that names the bad field (for example `fixtures[2]`), then the patch is validated against the fixture library before anything changes on the rig.
+- Storage: Documents/DJRizzDMX/Events on PC and Mac; the app's Documents folder on iPad, shared in the Files app, so events can be moved between devices with the Files app, AirDrop or a USB stick.
+
+**Venue coordinate system**
+
+- Metres. Origin on the floor at a reference point, by default the front centre of the DJ booth.
+- +X is to the DJ's right when facing the room, +Y is forward from the DJ into the room, +Z is up.
+- Surfaces are flat rectangles (corner plus two edge vectors) tagged floor, wall, ceiling, stage, screen or other, so "the back wall" or "the floor" can be found by meaning. A box room (width, depth, height, distance from the DJ to the wall behind) generates floor, ceiling and four walls; any other shape can be described surface by surface.
+- Zones are boxes tagged audience, stage or keep-out (a mirror, a doorway, the head table), for future safety rules such as keeping beams out of audience eye level.
+
+**Fixture placement (each fixture's "zero")**
+
+| Field | Meaning |
+| --- | --- |
+| Position X, Y, Z | Where the pan and tilt axes cross, in metres |
+| Zero heading (yaw) | The venue direction the fixture's front faces, clockwise from above like a compass: 0 into the room, 90 to the DJ's right, 180 towards the DJ |
+| Mounting (pitch, roll) | Upright on the floor or a stand (0, 0), hung from a truss or T-bar (roll 180), or any custom angle (pitch tips the front up or down) |
+| Zero azimuth (pan zero) | The pan value at which the head faces the fixture's front, so a beam tilted forward travels along the zero heading |
+| Zero tilt | The tilt value at which the beam points straight out of the base (straight up when upright, straight down when hung) |
+| Pan and tilt range | Total mechanical travel across the DMX range (540 or 630° pan and 270° tilt on the ADJ movers) |
+| Pan and tilt reversed | Set when the fixture moves the other way from the convention |
+
+Calibration in the venue is quick: set heading and mounting from how the fixture is rigged, then nudge pan until the head faces front and tilt until the beam is square to the base, and store those as zero. With these numbers the app can turn any point in the room into pan/tilt and back, and find where a beam lands and how far it travels.
+
+**AI aiming (future, v2)**
+
+The goal is a designer, driven by Claude, that knows where the walls, floor and fixtures are and can point and fire fixtures to build effects. For example: put a tight gobo on the front wall, pan it across the wall and down onto the dance floor, and keep it sharp and the same size the whole way.
+
+- Aim by place, not by number: scenes and effects store targets as points or paths on venue surfaces, and pan/tilt is worked out per fixture from its placement. A look keeps working when a fixture is rigged somewhere else next week. (The event file already stores an optional aim target per look, and recall re-aims from it.)
+- Auto zoom: from the throw distance to the hit point, set the beam angle that keeps the spot the requested size (spot diameter = 2 × distance × tan(beam angle ÷ 2)), within each fixture's zoom range (Focus Hybrid 2–24°, Hydro Spot 1 12–23°).
+- Auto focus: needs a per-fixture calibration table of focus DMX against throw distance (a few points measured in the venue, interpolated). To be added to the placement in a later schema version.
+- Hydro Beam X12 has a fixed 2° beam and focus only; Freedom Par Hex-4 has no movement, but its position and heading still let the designer know which wall it washes.
+- Paths: move along a surface at constant speed in metres per second, not in DMX units, so a sweep looks even whether the wall is near or far; split a wall-to-floor move at the corner.
+- Safety stays in charge: never aim into an audience zone below eye level (about 2 m) or into a keep-out zone, respect pan/tilt soft limits and the strobe cap, and never touch special-function channels.
+- Claude's role: it gets a compact description of the venue, the placements and each fixture's capabilities, and returns targets, paths, gobo and colour choices and timing; the app's geometry turns those into DMX. Claude never writes raw DMX.
+- Later: camera feedback to check that beams land where the model says, and to correct calibration.
 
 ## Non-functional requirements and best practices
 
@@ -151,7 +214,7 @@ The show must never stop because of the software: output keeps running at a stea
 - Run the DMX output loop on its own thread/isolate at a fixed rate (target 40 Hz, jitter under 5 ms), separate from the UI. The UI only edits state; the engine renders frames.
 - Always transmit full frames continuously. Many fixtures blackout or freeze if the signal stops for about 1 s.
 - Auto-reconnect a USB interface after unplug, and show a clear red "No output" banner until it returns.
-- Autosave the show every change to a journal; recover cleanly after a crash or battery death.
+- Autosave the event shortly after every change and when the app is backgrounded; recover cleanly after a crash or battery death.
 - On iPad, keep output running while the screen is on and warn that iPadOS suspends network output when the app goes to the background.
 
 **Safety for the rig and audience**
@@ -179,7 +242,7 @@ The show must never stop because of the software: output keeps running at a stea
 
 - Pure, testable engine core (fixture model, cue engine, effect engine) with unit tests that assert exact DMX byte output.
 - A loopback/virtual output and an on-screen DMX channel monitor for testing without hardware.
-- Version the show-file schema and fixture profiles; migrate old files automatically.
+- Version the event-file schema and fixture profiles; migrate old files automatically.
 - CI builds for Windows and iPad on every PR; signed releases.
 
 ## Suggested tech stack and architecture
@@ -225,7 +288,7 @@ Inputs only change show state; the engine owns timing and pushes the same frame 
 | Network | Dart UDP sockets: Art-Net 4, sACN | Works on every platform including iPad |
 | MIDI / OSC | flutter_midi_command (USB + BLE MIDI); small OSC codec over UDP | Hardware controllers and TouchOSC |
 | Fixture profiles | Open Fixture Library JSON | Open, documented format; community profiles for future fixtures |
-| Show files | Versioned JSON (zipped), autosave journal | Human-readable, diffable, portable PC to iPad |
+| Event files | Versioned JSON (`.djevent`) with step-by-step migrations, atomic saves with a backup, autosave for recovery | Human-readable, diffable, portable PC to iPad, readable by an AI designer |
 | Tests and CI | Dart unit tests asserting DMX bytes; GitHub Actions building Windows and iPad | Catch regressions without hardware |
 
 Alternatives considered: .NET MAUI (strong on Windows, weaker iPad tooling and custom touch controls); Rust engine + Flutter UI via FFI (best timing, more build complexity; a good upgrade path if Dart timing ever falls short); web app/PWA (no USB serial on iPad Safari and background limits, so not suitable).

@@ -4,11 +4,14 @@ import 'package:material_ui/material_ui.dart';
 import 'home_page.dart';
 
 class DJRizzApp extends StatelessWidget {
-  const DJRizzApp({super.key, required this.connect});
+  const DJRizzApp({super.key, required this.connect, this.openStore});
 
   /// Starts the engine. The real app spawns it in its own isolate; tests
   /// pass a fake.
   final Future<EngineConnection> Function() connect;
+
+  /// Where events are saved. Null means saving is unavailable (tests).
+  final Future<EventStore> Function()? openStore;
 
   @override
   Widget build(BuildContext context) {
@@ -25,7 +28,7 @@ class DJRizzApp extends StatelessWidget {
         scaffoldBackgroundColor: const Color(0xFF0E0E12),
         useMaterial3: true,
       ),
-      home: HomePage(connect: connect),
+      home: HomePage(connect: connect, openStore: openStore),
     );
   }
 }
