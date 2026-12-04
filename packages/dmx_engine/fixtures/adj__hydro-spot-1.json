@@ -1,0 +1,1689 @@
+{
+  "$schema": "https://raw.githubusercontent.com/OpenLightingProject/open-fixture-library/master/schemas/fixture.json",
+  "name": "Hydro Spot 1",
+  "manufacturer": "ADJ",
+  "categories": [
+    "Moving Head"
+  ],
+  "meta": {
+    "authors": [
+      "DJRizzDMX"
+    ],
+    "createDate": "2026-11-30",
+    "lastModifyDate": "2026-12-02"
+  },
+  "links": {
+    "manual": [
+      "https://goknight.com/content/documentation/ADJ%20HYDRO%20SPOT%201%20-%20USER%20MANUAL.pdf"
+    ],
+    "other": [
+      "https://goknight.com/content/documentation/ADJ%20Hydro%20Spot%201%20-%20DMX%20Traits%202022-07-21.pdf"
+    ]
+  },
+  "physical": {
+    "DMXconnector": "5-pin",
+    "lens": {
+      "degreesMinMax": [
+        12,
+        23
+      ]
+    }
+  },
+  "wheels": {
+    "Color Wheel 1": {
+      "slots": [
+        {
+          "type": "Open",
+          "colors": [
+            "#ffffff"
+          ]
+        },
+        {
+          "type": "Color",
+          "name": "Red",
+          "colors": [
+            "#ff0000"
+          ]
+        },
+        {
+          "type": "Color",
+          "name": "Medium Blue",
+          "colors": [
+            "#3050ff"
+          ]
+        },
+        {
+          "type": "Color",
+          "name": "Green",
+          "colors": [
+            "#00ff00"
+          ]
+        },
+        {
+          "type": "Color",
+          "name": "Amber",
+          "colors": [
+            "#ffbf00"
+          ]
+        },
+        {
+          "type": "Color",
+          "name": "Orange",
+          "colors": [
+            "#ff8000"
+          ]
+        },
+        {
+          "type": "Color",
+          "name": "High CRI",
+          "colors": [
+            "#fff4e8"
+          ]
+        },
+        {
+          "type": "Color",
+          "name": "CTB 5600K",
+          "colors": [
+            "#d8e8ff"
+          ]
+        },
+        {
+          "type": "Color",
+          "name": "UV",
+          "colors": [
+            "#6000ff"
+          ]
+        }
+      ]
+    },
+    "Color Wheel 2": {
+      "slots": [
+        {
+          "type": "Open",
+          "colors": [
+            "#ffffff"
+          ]
+        },
+        {
+          "type": "Color",
+          "name": "Magenta",
+          "colors": [
+            "#ff00ff"
+          ]
+        },
+        {
+          "type": "Color",
+          "name": "Blue",
+          "colors": [
+            "#0000ff"
+          ]
+        },
+        {
+          "type": "Color",
+          "name": "Green",
+          "colors": [
+            "#00ff00"
+          ]
+        },
+        {
+          "type": "Color",
+          "name": "Yellow",
+          "colors": [
+            "#ffff00"
+          ]
+        },
+        {
+          "type": "Color",
+          "name": "Light Purple",
+          "colors": [
+            "#c080ff"
+          ]
+        },
+        {
+          "type": "Color",
+          "name": "Pink",
+          "colors": [
+            "#ff80c0"
+          ]
+        },
+        {
+          "type": "Color",
+          "name": "UV",
+          "colors": [
+            "#6000ff"
+          ]
+        },
+        {
+          "type": "Color",
+          "name": "CTO 3200K",
+          "colors": [
+            "#ffc58f"
+          ]
+        }
+      ]
+    },
+    "Gobo Wheel": {
+      "slots": [
+        {
+          "type": "Open",
+          "djrizzGobo": "open"
+        },
+        {
+          "type": "Gobo",
+          "name": "Dotted Tunnel",
+          "djrizzGobo": "ring-of-dots"
+        },
+        {
+          "type": "Gobo",
+          "name": "Scattered Triangles",
+          "djrizzGobo": "triangles-scatter"
+        },
+        {
+          "type": "Gobo",
+          "name": "Swipe",
+          "djrizzGobo": "waves"
+        },
+        {
+          "type": "Gobo",
+          "name": "Flower Petals",
+          "djrizzGobo": "petals-8"
+        },
+        {
+          "type": "Gobo",
+          "name": "Starry Night",
+          "djrizzGobo": "dots-dense"
+        },
+        {
+          "type": "Gobo",
+          "name": "Swirl",
+          "djrizzGobo": "vortex"
+        }
+      ]
+    }
+  },
+  "availableChannels": {
+    "Pan": {
+      "fineChannelAliases": [
+        "Pan fine"
+      ],
+      "defaultValue": 128,
+      "capability": {
+        "type": "Pan",
+        "angleStart": "0deg",
+        "angleEnd": "540deg",
+        "comment": "540 or 630 deg, set on the fixture"
+      }
+    },
+    "Tilt": {
+      "fineChannelAliases": [
+        "Tilt fine"
+      ],
+      "defaultValue": 128,
+      "capability": {
+        "type": "Tilt",
+        "angleStart": "0deg",
+        "angleEnd": "270deg"
+      }
+    },
+    "Color Wheel 1": {
+      "capabilities": [
+        {
+          "dmxRange": [
+            0,
+            9
+          ],
+          "type": "WheelSlot",
+          "wheel": "Color Wheel 1",
+          "slotNumber": 1
+        },
+        {
+          "dmxRange": [
+            10,
+            16
+          ],
+          "type": "WheelSlot",
+          "wheel": "Color Wheel 1",
+          "slotNumber": 1.5,
+          "comment": "Split colour"
+        },
+        {
+          "dmxRange": [
+            17,
+            23
+          ],
+          "type": "WheelSlot",
+          "wheel": "Color Wheel 1",
+          "slotNumber": 2
+        },
+        {
+          "dmxRange": [
+            24,
+            30
+          ],
+          "type": "WheelSlot",
+          "wheel": "Color Wheel 1",
+          "slotNumber": 2.5,
+          "comment": "Split colour"
+        },
+        {
+          "dmxRange": [
+            31,
+            37
+          ],
+          "type": "WheelSlot",
+          "wheel": "Color Wheel 1",
+          "slotNumber": 3
+        },
+        {
+          "dmxRange": [
+            38,
+            44
+          ],
+          "type": "WheelSlot",
+          "wheel": "Color Wheel 1",
+          "slotNumber": 3.5,
+          "comment": "Split colour"
+        },
+        {
+          "dmxRange": [
+            45,
+            51
+          ],
+          "type": "WheelSlot",
+          "wheel": "Color Wheel 1",
+          "slotNumber": 4
+        },
+        {
+          "dmxRange": [
+            52,
+            58
+          ],
+          "type": "WheelSlot",
+          "wheel": "Color Wheel 1",
+          "slotNumber": 4.5,
+          "comment": "Split colour"
+        },
+        {
+          "dmxRange": [
+            59,
+            65
+          ],
+          "type": "WheelSlot",
+          "wheel": "Color Wheel 1",
+          "slotNumber": 5
+        },
+        {
+          "dmxRange": [
+            66,
+            72
+          ],
+          "type": "WheelSlot",
+          "wheel": "Color Wheel 1",
+          "slotNumber": 5.5,
+          "comment": "Split colour"
+        },
+        {
+          "dmxRange": [
+            73,
+            79
+          ],
+          "type": "WheelSlot",
+          "wheel": "Color Wheel 1",
+          "slotNumber": 6
+        },
+        {
+          "dmxRange": [
+            80,
+            86
+          ],
+          "type": "WheelSlot",
+          "wheel": "Color Wheel 1",
+          "slotNumber": 6.5,
+          "comment": "Split colour"
+        },
+        {
+          "dmxRange": [
+            87,
+            93
+          ],
+          "type": "WheelSlot",
+          "wheel": "Color Wheel 1",
+          "slotNumber": 7
+        },
+        {
+          "dmxRange": [
+            94,
+            100
+          ],
+          "type": "WheelSlot",
+          "wheel": "Color Wheel 1",
+          "slotNumber": 7.5,
+          "comment": "Split colour"
+        },
+        {
+          "dmxRange": [
+            101,
+            107
+          ],
+          "type": "WheelSlot",
+          "wheel": "Color Wheel 1",
+          "slotNumber": 8
+        },
+        {
+          "dmxRange": [
+            108,
+            114
+          ],
+          "type": "WheelSlot",
+          "wheel": "Color Wheel 1",
+          "slotNumber": 8.5,
+          "comment": "Split colour"
+        },
+        {
+          "dmxRange": [
+            115,
+            121
+          ],
+          "type": "WheelSlot",
+          "wheel": "Color Wheel 1",
+          "slotNumber": 9
+        },
+        {
+          "dmxRange": [
+            122,
+            127
+          ],
+          "type": "WheelSlot",
+          "wheel": "Color Wheel 1",
+          "slotNumber": 9.5,
+          "comment": "Split colour"
+        },
+        {
+          "dmxRange": [
+            128,
+            189
+          ],
+          "type": "WheelRotation",
+          "wheel": "Color Wheel 1",
+          "speedStart": "fast CW",
+          "speedEnd": "slow CW"
+        },
+        {
+          "dmxRange": [
+            190,
+            193
+          ],
+          "type": "WheelRotation",
+          "wheel": "Color Wheel 1",
+          "speed": "stop"
+        },
+        {
+          "dmxRange": [
+            194,
+            255
+          ],
+          "type": "WheelRotation",
+          "wheel": "Color Wheel 1",
+          "speedStart": "slow CCW",
+          "speedEnd": "fast CCW"
+        }
+      ]
+    },
+    "Color Wheel 2": {
+      "capabilities": [
+        {
+          "dmxRange": [
+            0,
+            9
+          ],
+          "type": "WheelSlot",
+          "wheel": "Color Wheel 2",
+          "slotNumber": 1
+        },
+        {
+          "dmxRange": [
+            10,
+            16
+          ],
+          "type": "WheelSlot",
+          "wheel": "Color Wheel 2",
+          "slotNumber": 1.5,
+          "comment": "Split colour"
+        },
+        {
+          "dmxRange": [
+            17,
+            23
+          ],
+          "type": "WheelSlot",
+          "wheel": "Color Wheel 2",
+          "slotNumber": 2
+        },
+        {
+          "dmxRange": [
+            24,
+            30
+          ],
+          "type": "WheelSlot",
+          "wheel": "Color Wheel 2",
+          "slotNumber": 2.5,
+          "comment": "Split colour"
+        },
+        {
+          "dmxRange": [
+            31,
+            37
+          ],
+          "type": "WheelSlot",
+          "wheel": "Color Wheel 2",
+          "slotNumber": 3
+        },
+        {
+          "dmxRange": [
+            38,
+            44
+          ],
+          "type": "WheelSlot",
+          "wheel": "Color Wheel 2",
+          "slotNumber": 3.5,
+          "comment": "Split colour"
+        },
+        {
+          "dmxRange": [
+            45,
+            51
+          ],
+          "type": "WheelSlot",
+          "wheel": "Color Wheel 2",
+          "slotNumber": 4
+        },
+        {
+          "dmxRange": [
+            52,
+            58
+          ],
+          "type": "WheelSlot",
+          "wheel": "Color Wheel 2",
+          "slotNumber": 4.5,
+          "comment": "Split colour"
+        },
+        {
+          "dmxRange": [
+            59,
+            65
+          ],
+          "type": "WheelSlot",
+          "wheel": "Color Wheel 2",
+          "slotNumber": 5
+        },
+        {
+          "dmxRange": [
+            66,
+            72
+          ],
+          "type": "WheelSlot",
+          "wheel": "Color Wheel 2",
+          "slotNumber": 5.5,
+          "comment": "Split colour"
+        },
+        {
+          "dmxRange": [
+            73,
+            79
+          ],
+          "type": "WheelSlot",
+          "wheel": "Color Wheel 2",
+          "slotNumber": 6
+        },
+        {
+          "dmxRange": [
+            80,
+            86
+          ],
+          "type": "WheelSlot",
+          "wheel": "Color Wheel 2",
+          "slotNumber": 6.5,
+          "comment": "Split colour"
+        },
+        {
+          "dmxRange": [
+            87,
+            93
+          ],
+          "type": "WheelSlot",
+          "wheel": "Color Wheel 2",
+          "slotNumber": 7
+        },
+        {
+          "dmxRange": [
+            94,
+            100
+          ],
+          "type": "WheelSlot",
+          "wheel": "Color Wheel 2",
+          "slotNumber": 7.5,
+          "comment": "Split colour"
+        },
+        {
+          "dmxRange": [
+            101,
+            107
+          ],
+          "type": "WheelSlot",
+          "wheel": "Color Wheel 2",
+          "slotNumber": 8
+        },
+        {
+          "dmxRange": [
+            108,
+            114
+          ],
+          "type": "WheelSlot",
+          "wheel": "Color Wheel 2",
+          "slotNumber": 8.5,
+          "comment": "Split colour"
+        },
+        {
+          "dmxRange": [
+            115,
+            121
+          ],
+          "type": "WheelSlot",
+          "wheel": "Color Wheel 2",
+          "slotNumber": 9
+        },
+        {
+          "dmxRange": [
+            122,
+            127
+          ],
+          "type": "WheelSlot",
+          "wheel": "Color Wheel 2",
+          "slotNumber": 9.5,
+          "comment": "Split colour"
+        },
+        {
+          "dmxRange": [
+            128,
+            189
+          ],
+          "type": "WheelRotation",
+          "wheel": "Color Wheel 2",
+          "speedStart": "fast CW",
+          "speedEnd": "slow CW"
+        },
+        {
+          "dmxRange": [
+            190,
+            193
+          ],
+          "type": "WheelRotation",
+          "wheel": "Color Wheel 2",
+          "speed": "stop"
+        },
+        {
+          "dmxRange": [
+            194,
+            255
+          ],
+          "type": "WheelRotation",
+          "wheel": "Color Wheel 2",
+          "speedStart": "slow CCW",
+          "speedEnd": "fast CCW"
+        }
+      ]
+    },
+    "Gobo Wheel": {
+      "capabilities": [
+        {
+          "dmxRange": [
+            0,
+            4
+          ],
+          "type": "WheelSlot",
+          "wheel": "Gobo Wheel",
+          "slotNumber": 1
+        },
+        {
+          "dmxRange": [
+            5,
+            19
+          ],
+          "type": "WheelSlot",
+          "wheel": "Gobo Wheel",
+          "slotNumber": 2
+        },
+        {
+          "dmxRange": [
+            20,
+            34
+          ],
+          "type": "WheelSlot",
+          "wheel": "Gobo Wheel",
+          "slotNumber": 3
+        },
+        {
+          "dmxRange": [
+            35,
+            49
+          ],
+          "type": "WheelSlot",
+          "wheel": "Gobo Wheel",
+          "slotNumber": 4
+        },
+        {
+          "dmxRange": [
+            50,
+            64
+          ],
+          "type": "WheelSlot",
+          "wheel": "Gobo Wheel",
+          "slotNumber": 5
+        },
+        {
+          "dmxRange": [
+            65,
+            79
+          ],
+          "type": "WheelSlot",
+          "wheel": "Gobo Wheel",
+          "slotNumber": 6
+        },
+        {
+          "dmxRange": [
+            80,
+            94
+          ],
+          "type": "WheelSlot",
+          "wheel": "Gobo Wheel",
+          "slotNumber": 7
+        },
+        {
+          "dmxRange": [
+            95,
+            109
+          ],
+          "type": "WheelShake",
+          "wheel": "Gobo Wheel",
+          "slotNumber": 2,
+          "shakeSpeedStart": "slow",
+          "shakeSpeedEnd": "fast"
+        },
+        {
+          "dmxRange": [
+            110,
+            124
+          ],
+          "type": "WheelShake",
+          "wheel": "Gobo Wheel",
+          "slotNumber": 3,
+          "shakeSpeedStart": "slow",
+          "shakeSpeedEnd": "fast"
+        },
+        {
+          "dmxRange": [
+            125,
+            139
+          ],
+          "type": "WheelShake",
+          "wheel": "Gobo Wheel",
+          "slotNumber": 4,
+          "shakeSpeedStart": "slow",
+          "shakeSpeedEnd": "fast"
+        },
+        {
+          "dmxRange": [
+            140,
+            154
+          ],
+          "type": "WheelShake",
+          "wheel": "Gobo Wheel",
+          "slotNumber": 5,
+          "shakeSpeedStart": "slow",
+          "shakeSpeedEnd": "fast"
+        },
+        {
+          "dmxRange": [
+            155,
+            169
+          ],
+          "type": "WheelShake",
+          "wheel": "Gobo Wheel",
+          "slotNumber": 6,
+          "shakeSpeedStart": "slow",
+          "shakeSpeedEnd": "fast"
+        },
+        {
+          "dmxRange": [
+            170,
+            189
+          ],
+          "type": "WheelShake",
+          "wheel": "Gobo Wheel",
+          "slotNumber": 7,
+          "shakeSpeedStart": "slow",
+          "shakeSpeedEnd": "fast"
+        },
+        {
+          "dmxRange": [
+            190,
+            221
+          ],
+          "type": "WheelRotation",
+          "wheel": "Gobo Wheel",
+          "speedStart": "fast CW",
+          "speedEnd": "slow CW"
+        },
+        {
+          "dmxRange": [
+            222,
+            223
+          ],
+          "type": "WheelRotation",
+          "wheel": "Gobo Wheel",
+          "speed": "stop"
+        },
+        {
+          "dmxRange": [
+            224,
+            255
+          ],
+          "type": "WheelRotation",
+          "wheel": "Gobo Wheel",
+          "speedStart": "slow CCW",
+          "speedEnd": "fast CCW"
+        }
+      ]
+    },
+    "Gobo Rotation": {
+      "capabilities": [
+        {
+          "dmxRange": [
+            0,
+            127
+          ],
+          "type": "WheelSlotRotation",
+          "angleStart": "0deg",
+          "angleEnd": "360deg",
+          "comment": "Indexing"
+        },
+        {
+          "dmxRange": [
+            128,
+            189
+          ],
+          "type": "WheelSlotRotation",
+          "speedStart": "fast CW",
+          "speedEnd": "slow CW"
+        },
+        {
+          "dmxRange": [
+            190,
+            193
+          ],
+          "type": "WheelSlotRotation",
+          "speed": "stop"
+        },
+        {
+          "dmxRange": [
+            194,
+            255
+          ],
+          "type": "WheelSlotRotation",
+          "speedStart": "slow CCW",
+          "speedEnd": "fast CCW"
+        }
+      ]
+    },
+    "Shutter": {
+      "defaultValue": 32,
+      "capabilities": [
+        {
+          "dmxRange": [
+            0,
+            31
+          ],
+          "type": "ShutterStrobe",
+          "shutterEffect": "Closed"
+        },
+        {
+          "dmxRange": [
+            32,
+            63
+          ],
+          "type": "ShutterStrobe",
+          "shutterEffect": "Open"
+        },
+        {
+          "dmxRange": [
+            64,
+            95
+          ],
+          "type": "ShutterStrobe",
+          "shutterEffect": "Strobe",
+          "speedStart": "slow",
+          "speedEnd": "fast"
+        },
+        {
+          "dmxRange": [
+            96,
+            127
+          ],
+          "type": "ShutterStrobe",
+          "shutterEffect": "Open"
+        },
+        {
+          "dmxRange": [
+            128,
+            159
+          ],
+          "type": "ShutterStrobe",
+          "shutterEffect": "Pulse",
+          "speedStart": "slow",
+          "speedEnd": "fast"
+        },
+        {
+          "dmxRange": [
+            160,
+            191
+          ],
+          "type": "ShutterStrobe",
+          "shutterEffect": "Open"
+        },
+        {
+          "dmxRange": [
+            192,
+            223
+          ],
+          "type": "ShutterStrobe",
+          "shutterEffect": "RandomStrobe",
+          "speedStart": "slow",
+          "speedEnd": "fast"
+        },
+        {
+          "dmxRange": [
+            224,
+            255
+          ],
+          "type": "ShutterStrobe",
+          "shutterEffect": "Open"
+        }
+      ]
+    },
+    "Dimmer": {
+      "fineChannelAliases": [
+        "Dimmer fine"
+      ],
+      "capability": {
+        "type": "Intensity"
+      }
+    },
+    "Prism": {
+      "capabilities": [
+        {
+          "dmxRange": [
+            0,
+            5
+          ],
+          "type": "NoFunction",
+          "comment": "No prism, open"
+        },
+        {
+          "dmxRange": [
+            6,
+            66
+          ],
+          "type": "Prism",
+          "comment": "Prism 1: 5-facet linear"
+        },
+        {
+          "dmxRange": [
+            67,
+            128
+          ],
+          "type": "Prism",
+          "comment": "Prism 2: 6-facet circular (128 not listed by ADJ)"
+        },
+        {
+          "dmxRange": [
+            129,
+            135
+          ],
+          "type": "Effect",
+          "effectName": "Prism/gobo macro 1"
+        },
+        {
+          "dmxRange": [
+            136,
+            143
+          ],
+          "type": "Effect",
+          "effectName": "Prism/gobo macro 2"
+        },
+        {
+          "dmxRange": [
+            144,
+            151
+          ],
+          "type": "Effect",
+          "effectName": "Prism/gobo macro 3"
+        },
+        {
+          "dmxRange": [
+            152,
+            159
+          ],
+          "type": "Effect",
+          "effectName": "Prism/gobo macro 4"
+        },
+        {
+          "dmxRange": [
+            160,
+            167
+          ],
+          "type": "Effect",
+          "effectName": "Prism/gobo macro 5"
+        },
+        {
+          "dmxRange": [
+            168,
+            175
+          ],
+          "type": "Effect",
+          "effectName": "Prism/gobo macro 6"
+        },
+        {
+          "dmxRange": [
+            176,
+            183
+          ],
+          "type": "Effect",
+          "effectName": "Prism/gobo macro 7"
+        },
+        {
+          "dmxRange": [
+            184,
+            191
+          ],
+          "type": "Effect",
+          "effectName": "Prism/gobo macro 8"
+        },
+        {
+          "dmxRange": [
+            192,
+            199
+          ],
+          "type": "Effect",
+          "effectName": "Prism/gobo macro 9"
+        },
+        {
+          "dmxRange": [
+            200,
+            207
+          ],
+          "type": "Effect",
+          "effectName": "Prism/gobo macro 10"
+        },
+        {
+          "dmxRange": [
+            208,
+            215
+          ],
+          "type": "Effect",
+          "effectName": "Prism/gobo macro 11"
+        },
+        {
+          "dmxRange": [
+            216,
+            223
+          ],
+          "type": "Effect",
+          "effectName": "Prism/gobo macro 12"
+        },
+        {
+          "dmxRange": [
+            224,
+            231
+          ],
+          "type": "Effect",
+          "effectName": "Prism/gobo macro 13"
+        },
+        {
+          "dmxRange": [
+            232,
+            239
+          ],
+          "type": "Effect",
+          "effectName": "Prism/gobo macro 14"
+        },
+        {
+          "dmxRange": [
+            240,
+            247
+          ],
+          "type": "Effect",
+          "effectName": "Prism/gobo macro 15"
+        },
+        {
+          "dmxRange": [
+            248,
+            255
+          ],
+          "type": "Effect",
+          "effectName": "Prism/gobo macro 16"
+        }
+      ]
+    },
+    "Prism Rotation": {
+      "capabilities": [
+        {
+          "dmxRange": [
+            0,
+            5
+          ],
+          "type": "PrismRotation",
+          "speed": "stop",
+          "comment": "Rotation off"
+        },
+        {
+          "dmxRange": [
+            6,
+            128
+          ],
+          "type": "PrismRotation",
+          "angleStart": "0deg",
+          "angleEnd": "540deg",
+          "comment": "Indexing"
+        },
+        {
+          "dmxRange": [
+            129,
+            191
+          ],
+          "type": "PrismRotation",
+          "speedStart": "fast CW",
+          "speedEnd": "slow CW"
+        },
+        {
+          "dmxRange": [
+            192,
+            192
+          ],
+          "type": "PrismRotation",
+          "speed": "stop"
+        },
+        {
+          "dmxRange": [
+            193,
+            255
+          ],
+          "type": "PrismRotation",
+          "speedStart": "slow CCW",
+          "speedEnd": "fast CCW"
+        }
+      ]
+    },
+    "Focus": {
+      "capability": {
+        "type": "Focus",
+        "distanceStart": "near",
+        "distanceEnd": "far"
+      }
+    },
+    "Zoom": {
+      "fineChannelAliases": [
+        "Zoom fine"
+      ],
+      "capability": {
+        "type": "Zoom",
+        "angleStart": "narrow",
+        "angleEnd": "wide"
+      }
+    },
+    "Heavy Frost": {
+      "capability": {
+        "type": "Frost",
+        "frostIntensityStart": "0%",
+        "frostIntensityEnd": "100%",
+        "comment": "Heavy"
+      }
+    },
+    "Medium Frost": {
+      "capability": {
+        "type": "Frost",
+        "frostIntensityStart": "0%",
+        "frostIntensityEnd": "100%",
+        "comment": "Medium"
+      }
+    },
+    "Dimmer Mode": {
+      "capabilities": [
+        {
+          "dmxRange": [
+            0,
+            20
+          ],
+          "type": "Maintenance",
+          "comment": "Dimmer mode: unit setting"
+        },
+        {
+          "dmxRange": [
+            21,
+            40
+          ],
+          "type": "Maintenance",
+          "comment": "Dimmer mode: Standard"
+        },
+        {
+          "dmxRange": [
+            41,
+            60
+          ],
+          "type": "Maintenance",
+          "comment": "Dimmer mode: Stage"
+        },
+        {
+          "dmxRange": [
+            61,
+            80
+          ],
+          "type": "Maintenance",
+          "comment": "Dimmer mode: TV"
+        },
+        {
+          "dmxRange": [
+            81,
+            100
+          ],
+          "type": "Maintenance",
+          "comment": "Dimmer mode: Architectural"
+        },
+        {
+          "dmxRange": [
+            101,
+            120
+          ],
+          "type": "Maintenance",
+          "comment": "Dimmer mode: Theater"
+        },
+        {
+          "dmxRange": [
+            121,
+            140
+          ],
+          "type": "Maintenance",
+          "comment": "Dimmer mode: Stage 2"
+        },
+        {
+          "dmxRange": [
+            141,
+            160
+          ],
+          "type": "Maintenance",
+          "comment": "Dim speed, fast to slow (0.1 s to 10 s)"
+        },
+        {
+          "dmxRange": [
+            161,
+            255
+          ],
+          "type": "Maintenance",
+          "comment": "Dimmer mode: unit setting"
+        }
+      ]
+    },
+    "Dim Curve": {
+      "capabilities": [
+        {
+          "dmxRange": [
+            0,
+            20
+          ],
+          "type": "Maintenance",
+          "comment": "Dim curve: Square"
+        },
+        {
+          "dmxRange": [
+            21,
+            40
+          ],
+          "type": "Maintenance",
+          "comment": "Dim curve: Linear"
+        },
+        {
+          "dmxRange": [
+            41,
+            60
+          ],
+          "type": "Maintenance",
+          "comment": "Dim curve: Inverse square"
+        },
+        {
+          "dmxRange": [
+            61,
+            80
+          ],
+          "type": "Maintenance",
+          "comment": "Dim curve: S-curve"
+        },
+        {
+          "dmxRange": [
+            81,
+            255
+          ],
+          "type": "NoFunction"
+        }
+      ]
+    },
+    "Pan/Tilt Speed": {
+      "capabilities": [
+        {
+          "dmxRange": [
+            0,
+            225
+          ],
+          "type": "PanTiltSpeed",
+          "speedStart": "fast",
+          "speedEnd": "slow"
+        },
+        {
+          "dmxRange": [
+            226,
+            235
+          ],
+          "type": "Generic",
+          "comment": "Blackout while moving"
+        },
+        {
+          "dmxRange": [
+            236,
+            245
+          ],
+          "type": "Generic",
+          "comment": "Blackout while any wheel changes"
+        },
+        {
+          "dmxRange": [
+            246,
+            255
+          ],
+          "type": "NoFunction"
+        }
+      ]
+    },
+    "Special Functions": {
+      "capabilities": [
+        {
+          "dmxRange": [
+            0,
+            39
+          ],
+          "type": "NoFunction"
+        },
+        {
+          "dmxRange": [
+            40,
+            49
+          ],
+          "type": "Maintenance",
+          "comment": "Fan low (hold 3 s)"
+        },
+        {
+          "dmxRange": [
+            50,
+            59
+          ],
+          "type": "Maintenance",
+          "comment": "Fan high (hold 3 s)"
+        },
+        {
+          "dmxRange": [
+            60,
+            69
+          ],
+          "type": "Maintenance",
+          "comment": "Fan auto, default (hold 3 s)"
+        },
+        {
+          "dmxRange": [
+            70,
+            74
+          ],
+          "type": "Maintenance",
+          "comment": "All motor reset (hold 3 s)"
+        },
+        {
+          "dmxRange": [
+            75,
+            79
+          ],
+          "type": "Maintenance",
+          "comment": "Pan/tilt reset (hold 3 s)"
+        },
+        {
+          "dmxRange": [
+            80,
+            84
+          ],
+          "type": "Maintenance",
+          "comment": "Colour reset (hold 3 s)"
+        },
+        {
+          "dmxRange": [
+            85,
+            89
+          ],
+          "type": "Maintenance",
+          "comment": "Gobo reset (hold 3 s)"
+        },
+        {
+          "dmxRange": [
+            90,
+            94
+          ],
+          "type": "Maintenance",
+          "comment": "Focus and zoom reset (hold 3 s)"
+        },
+        {
+          "dmxRange": [
+            95,
+            99
+          ],
+          "type": "Maintenance",
+          "comment": "Shutter reset (hold 3 s)"
+        },
+        {
+          "dmxRange": [
+            100,
+            104
+          ],
+          "type": "NoFunction"
+        },
+        {
+          "dmxRange": [
+            105,
+            109
+          ],
+          "type": "Maintenance",
+          "comment": "Other motors reset (hold 3 s)"
+        },
+        {
+          "dmxRange": [
+            110,
+            114
+          ],
+          "type": "Maintenance",
+          "comment": "Zoom speed fast on (hold 3 s)"
+        },
+        {
+          "dmxRange": [
+            115,
+            119
+          ],
+          "type": "Maintenance",
+          "comment": "Zoom speed fast off (hold 5 s)"
+        },
+        {
+          "dmxRange": [
+            120,
+            148
+          ],
+          "type": "NoFunction"
+        },
+        {
+          "dmxRange": [
+            149,
+            150
+          ],
+          "type": "Maintenance",
+          "comment": "WiFLY on, default (hold 3 s)"
+        },
+        {
+          "dmxRange": [
+            151,
+            152
+          ],
+          "type": "Maintenance",
+          "comment": "WiFLY off (hold 5 s)"
+        },
+        {
+          "dmxRange": [
+            153,
+            154
+          ],
+          "type": "Maintenance",
+          "comment": "Hibernation on (hold 3 s)"
+        },
+        {
+          "dmxRange": [
+            155,
+            156
+          ],
+          "type": "Maintenance",
+          "comment": "Hibernation off (hold 5 s)"
+        },
+        {
+          "dmxRange": [
+            157,
+            158
+          ],
+          "type": "Maintenance",
+          "comment": "Display backlight on (hold 3 s)"
+        },
+        {
+          "dmxRange": [
+            159,
+            160
+          ],
+          "type": "Maintenance",
+          "comment": "Display backlight off (hold 5 s)"
+        },
+        {
+          "dmxRange": [
+            161,
+            162
+          ],
+          "type": "Maintenance",
+          "comment": "Pan/tilt speed 1, default (hold 5 s)"
+        },
+        {
+          "dmxRange": [
+            163,
+            164
+          ],
+          "type": "Maintenance",
+          "comment": "Pan/tilt speed 2 (hold 5 s)"
+        },
+        {
+          "dmxRange": [
+            165,
+            166
+          ],
+          "type": "Maintenance",
+          "comment": "Invert pan on (hold 3 s)"
+        },
+        {
+          "dmxRange": [
+            167,
+            168
+          ],
+          "type": "Maintenance",
+          "comment": "Invert pan off (hold 5 s)"
+        },
+        {
+          "dmxRange": [
+            169,
+            170
+          ],
+          "type": "Maintenance",
+          "comment": "Invert tilt on (hold 3 s)"
+        },
+        {
+          "dmxRange": [
+            171,
+            172
+          ],
+          "type": "Maintenance",
+          "comment": "Invert tilt off (hold 5 s)"
+        },
+        {
+          "dmxRange": [
+            173,
+            240
+          ],
+          "type": "Maintenance",
+          "comment": "LED refresh rate 900 Hz to 25 kHz (see manual)"
+        },
+        {
+          "dmxRange": [
+            241,
+            241
+          ],
+          "type": "Maintenance",
+          "comment": "Internal program 1 (hold 3 s)"
+        },
+        {
+          "dmxRange": [
+            242,
+            242
+          ],
+          "type": "Maintenance",
+          "comment": "Internal program 2 (hold 3 s)"
+        },
+        {
+          "dmxRange": [
+            243,
+            243
+          ],
+          "type": "Maintenance",
+          "comment": "Internal program 3 (hold 3 s)"
+        },
+        {
+          "dmxRange": [
+            244,
+            244
+          ],
+          "type": "Maintenance",
+          "comment": "Internal program 4 (hold 3 s)"
+        },
+        {
+          "dmxRange": [
+            245,
+            245
+          ],
+          "type": "Maintenance",
+          "comment": "Internal program 5 (hold 3 s)"
+        },
+        {
+          "dmxRange": [
+            246,
+            246
+          ],
+          "type": "Maintenance",
+          "comment": "Internal program 6 (hold 3 s)"
+        },
+        {
+          "dmxRange": [
+            247,
+            247
+          ],
+          "type": "Maintenance",
+          "comment": "Internal program 7 (hold 3 s)"
+        },
+        {
+          "dmxRange": [
+            248,
+            255
+          ],
+          "type": "NoFunction"
+        }
+      ]
+    }
+  },
+  "modes": [
+    {
+      "name": "Basic 17-channel",
+      "shortName": "17ch",
+      "channels": [
+        "Pan",
+        "Tilt",
+        "Color Wheel 1",
+        "Color Wheel 2",
+        "Gobo Wheel",
+        "Gobo Rotation",
+        "Shutter",
+        "Dimmer",
+        "Prism",
+        "Prism Rotation",
+        "Focus",
+        "Zoom",
+        "Heavy Frost",
+        "Medium Frost",
+        "Dimmer Mode",
+        "Pan/Tilt Speed",
+        "Special Functions"
+      ]
+    },
+    {
+      "name": "Standard 20-channel",
+      "shortName": "20ch",
+      "channels": [
+        "Pan",
+        "Pan fine",
+        "Tilt",
+        "Tilt fine",
+        "Color Wheel 1",
+        "Color Wheel 2",
+        "Gobo Wheel",
+        "Gobo Rotation",
+        "Shutter",
+        "Dimmer",
+        "Prism",
+        "Prism Rotation",
+        "Focus",
+        "Zoom",
+        "Heavy Frost",
+        "Medium Frost",
+        "Dimmer Mode",
+        "Dim Curve",
+        "Pan/Tilt Speed",
+        "Special Functions"
+      ]
+    },
+    {
+      "name": "Extended 22-channel",
+      "shortName": "22ch",
+      "channels": [
+        "Pan",
+        "Pan fine",
+        "Tilt",
+        "Tilt fine",
+        "Color Wheel 1",
+        "Color Wheel 2",
+        "Gobo Wheel",
+        "Gobo Rotation",
+        "Shutter",
+        "Dimmer",
+        "Dimmer fine",
+        "Prism",
+        "Prism Rotation",
+        "Focus",
+        "Zoom",
+        "Zoom fine",
+        "Heavy Frost",
+        "Medium Frost",
+        "Dimmer Mode",
+        "Dim Curve",
+        "Pan/Tilt Speed",
+        "Special Functions"
+      ]
+    }
+  ],
+  "djrizz": {
+    "notes": [
+      "Goes to sleep after a few minutes without DMX, so output must run continuously.",
+      "Colour wheel slot colours are approximations of the named filters.",
+      "Gobo icons follow the wheel drawing on page 15 of ADJ's user manual."
+    ]
+  }
+}
