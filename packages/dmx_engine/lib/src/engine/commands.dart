@@ -1,3 +1,4 @@
+import '../fixtures/limits.dart';
 import '../fixtures/render.dart';
 
 /// Messages that change engine state. Plain immutable objects, so they can
@@ -22,6 +23,7 @@ class FixturePatchEntry {
     required this.address,
     this.invertPan = false,
     this.invertTilt = false,
+    this.limits = PanTiltLimits.none,
   });
 
   final String id;
@@ -35,6 +37,10 @@ class FixturePatchEntry {
   final bool invertPan;
   final bool invertTilt;
 
+  /// Pan/tilt soft limits for a moving head. [PanTiltLimits.none] for
+  /// fixtures that don't move or aren't limited.
+  final PanTiltLimits limits;
+
   FixturePatchEntry copyWith({
     String? label,
     String? profileKey,
@@ -43,6 +49,7 @@ class FixturePatchEntry {
     int? address,
     bool? invertPan,
     bool? invertTilt,
+    PanTiltLimits? limits,
   }) =>
       FixturePatchEntry(
         id: id,
@@ -53,6 +60,7 @@ class FixturePatchEntry {
         address: address ?? this.address,
         invertPan: invertPan ?? this.invertPan,
         invertTilt: invertTilt ?? this.invertTilt,
+        limits: limits ?? this.limits,
       );
 
   Map<String, dynamic> toJson() => {
@@ -64,6 +72,7 @@ class FixturePatchEntry {
         'address': address,
         if (invertPan) 'invertPan': true,
         if (invertTilt) 'invertTilt': true,
+        if (!limits.isNone) 'limits': limits.toJson(),
       };
 
   factory FixturePatchEntry.fromJson(Map json) => FixturePatchEntry(
@@ -75,6 +84,9 @@ class FixturePatchEntry {
         address: json['address'] as int,
         invertPan: (json['invertPan'] as bool?) ?? false,
         invertTilt: (json['invertTilt'] as bool?) ?? false,
+        limits: json['limits'] == null
+            ? PanTiltLimits.none
+            : PanTiltLimits.fromJson(json['limits'] as Map),
       );
 }
 

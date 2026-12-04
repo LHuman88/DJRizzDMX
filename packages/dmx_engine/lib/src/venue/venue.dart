@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import '../fixtures/limits.dart';
 import 'geometry.dart';
 
 /// What a venue surface is, so aiming can pick "the back wall" or "the
@@ -337,7 +338,13 @@ class FixturePlacement {
   /// reach. Moving heads can reach most points two ways (pan one way and
   /// tilt forward, or pan 180° round and tilt back); this picks the one
   /// closest to [from], or to the middle of the range if [from] is null.
-  PanTilt? aimAt(Vec3 target, {PanTilt? from}) {
+  /// Positions outside [limits] are never picked; if no solution is inside
+  /// them the target counts as out of reach.
+  PanTilt? aimAt(
+    Vec3 target, {
+    PanTilt? from,
+    PanTiltLimits limits = PanTiltLimits.none,
+  }) {
     final rel = target - position;
     if (rel.length < 1e-9) return null;
     final local = orientation.toFixture(rel.normalized);
@@ -354,7 +361,8 @@ class FixturePlacement {
         final tilt = _tiltNorm(t);
         const eps = 1e-9;
         if (pan >= -eps && pan <= 1 + eps && tilt >= -eps && tilt <= 1 + eps) {
-          candidates.add((pan: pan.clamp(0, 1), tilt: tilt.clamp(0, 1)));
+          final c = (pan: pan.clamp(0.0, 1.0), tilt: tilt.clamp(0.0, 1.0));
+          if (limits.contains(c.pan, c.tilt, eps: 1e-6)) candidates.add(c);
         }
       }
     }

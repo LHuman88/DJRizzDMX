@@ -1,3 +1,4 @@
+import 'limits.dart';
 import 'profile.dart';
 
 /// One physical fixture in the rig: which profile and mode it is set to, and
@@ -12,6 +13,7 @@ class PatchedFixture {
     required this.address,
     this.invertPan = false,
     this.invertTilt = false,
+    this.limits = PanTiltLimits.none,
   }) {
     if (universe < 1) throw RangeError.value(universe, 'universe');
     if (address < 1 || address + mode.channelCount - 1 > 512) {
@@ -32,6 +34,9 @@ class PatchedFixture {
   final int address;
   final bool invertPan;
   final bool invertTilt;
+
+  /// Where the head may point; see [PanTiltLimits].
+  final PanTiltLimits limits;
 
   int get lastAddress => address + mode.channelCount - 1;
 

@@ -184,32 +184,72 @@ class Renderer {
     }
 
     for (final c in used.values) {
-      switch (c.role) {
-        case ChannelRole.intensity:
-          norm[c.key] = level;
-        case ChannelRole.pan:
-          if (s.pan != null) {
-            final v = s.pan!.clamp(0.0, 1.0);
-            norm[c.key] = fixture.invertPan ? 1 - v : v;
-          } else if (fixture.invertPan) {
-            norm[c.key] = 1 - c.defaultValue / 255;
-          }
-        case ChannelRole.tilt:
-          if (s.tilt != null) {
-            final v = s.tilt!.clamp(0.0, 1.0);
-            norm[c.key] = fixture.invertTilt ? 1 - v : v;
-          } else if (fixture.invertTilt) {
-            norm[c.key] = 1 - c.defaultValue / 255;
-          }
-        default:
-          break;
+      if (c.role == ChannelRole.intensity) norm[c.key] = level;
+    }
+
+    // Pan and tilt in programmer units (before invert), clamped to the
+    // fixture's soft limits. Unset axes sit at the channel default, and
+    // still get clamped, so a limited head never rests outside its limits.
+    final panCh =
+        used.values.where((c) => c.role == ChannelRole.pan).firstOrNull;
+    final tiltCh =
+        used.values.where((c) => c.role == ChannelRole.tilt).firstOrNull;
+    final limits = fixture.limits;
+    final limited = !limits.isNone && (panCh != null || tiltCh != null);
+    final positionKeys = <String>{};
+    if (limited) {
+      double position(ChannelDef? c, double? set, bool invert) {
+        if (c != null && s.channels.containsKey(c.key)) {
+          // A raw value on the pan or tilt channel is a position too.
+          final coarse = s.channels[c.key]!.clamp(0, 255);
+          final out = hasFine.contains(c.key)
+              ? ((coarse << 8) | (s.fine[c.key] ?? 0).clamp(0, 255)) / 65535
+              : coarse / 255;
+          return invert ? 1 - out : out;
+        }
+        if (set != null) return set.clamp(0.0, 1.0);
+        if (c == null) return 0.5;
+        // The default byte with a zero fine byte, as an unlimited head sends.
+        return hasFine.contains(c.key)
+            ? (c.defaultValue << 8) / 65535
+            : c.defaultValue / 255;
+      }
+
+      final p = limits.clamp(
+        position(panCh, s.pan, fixture.invertPan),
+        position(tiltCh, s.tilt, fixture.invertTilt),
+      );
+      if (panCh != null) {
+        norm[panCh.key] = fixture.invertPan ? 1 - p.pan : p.pan;
+        positionKeys.add(panCh.key);
+      }
+      if (tiltCh != null) {
+        norm[tiltCh.key] = fixture.invertTilt ? 1 - p.tilt : p.tilt;
+        positionKeys.add(tiltCh.key);
+      }
+    } else {
+      if (panCh != null) {
+        if (s.pan != null) {
+          final v = s.pan!.clamp(0.0, 1.0);
+          norm[panCh.key] = fixture.invertPan ? 1 - v : v;
+        } else if (fixture.invertPan) {
+          norm[panCh.key] = 1 - panCh.defaultValue / 255;
+        }
+      }
+      if (tiltCh != null) {
+        if (s.tilt != null) {
+          final v = s.tilt!.clamp(0.0, 1.0);
+          norm[tiltCh.key] = fixture.invertTilt ? 1 - v : v;
+        } else if (fixture.invertTilt) {
+          norm[tiltCh.key] = 1 - tiltCh.defaultValue / 255;
+        }
       }
     }
 
     // Explicit raw channel values.
     s.channels.forEach((key, v) {
       final c = used[key];
-      if (c == null) return;
+      if (c == null || positionKeys.contains(key)) return;
       if (c.role == ChannelRole.intensity) {
         norm[key] = (v.clamp(0, 255) / 255) * master;
         raw.remove(key);

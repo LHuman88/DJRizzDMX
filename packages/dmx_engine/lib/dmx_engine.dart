@@ -8,6 +8,7 @@ export 'src/engine/engine_host.dart';
 export 'src/engine/frame_clock.dart';
 export 'src/fixtures/control_layout.dart';
 export 'src/fixtures/library.dart';
+export 'src/fixtures/limits.dart';
 export 'src/fixtures/patch.dart';
 export 'src/fixtures/patch_validation.dart';
 export 'src/fixtures/profile.dart';

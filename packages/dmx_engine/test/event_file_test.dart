@@ -116,7 +116,7 @@ void main() {
         return {...j, 'schemaVersion': 3};
       },
     });
-    final v1 = codec.toJson(sampleEvent());
+    final v1 = {...codec.toJson(sampleEvent()), 'schemaVersion': 1};
     final e = codec3.fromJson(v1);
     expect(steps, [1, 2]);
     expect(e.name, endsWith('(v2)'));
