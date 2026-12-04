@@ -1,6 +1,7 @@
 import 'dart:math';
 import 'dart:typed_data';
 
+import '../effects/effect_layer.dart';
 import 'patch.dart';
 import 'profile.dart';
 
@@ -96,6 +97,10 @@ class ShowState {
   /// the channel test page; not affected by master or blackout.
   final Map<int, Map<int, int>> universeOverrides = {};
 
+  /// Running effects, the beat clock and group masters, laid over the
+  /// programmer state at render time.
+  final EffectLayer effects = EffectLayer();
+
   FixtureState stateOf(String fixtureId) =>
       fixtures.putIfAbsent(fixtureId, FixtureState.new);
 }
@@ -114,8 +119,9 @@ class Renderer {
     for (final fixture in state.patch.fixtures) {
       final frame = frames[fixture.universe];
       if (frame == null) continue;
+      final base = state.fixtures[fixture.id] ?? FixtureState();
       renderFixture(
-          fixture, state.fixtures[fixture.id] ?? FixtureState(), master, frame);
+          fixture, state.effects.resolve(fixture, base), master, frame);
     }
     state.universeOverrides.forEach((u, values) {
       final frame = frames[u];

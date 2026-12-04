@@ -2,6 +2,9 @@
 /// profiles and rendering, event files and the venue model. Pure Dart; no Flutter dependency.
 library;
 
+export 'src/effects/effect.dart';
+export 'src/effects/effect_layer.dart';
+export 'src/effects/effect_library.dart';
 export 'src/engine/commands.dart';
 export 'src/engine/engine.dart';
 export 'src/engine/engine_host.dart';
@@ -13,6 +16,7 @@ export 'src/fixtures/patch.dart';
 export 'src/fixtures/patch_validation.dart';
 export 'src/fixtures/profile.dart';
 export 'src/fixtures/render.dart';
+export 'src/groups/group.dart';
 export 'src/output/sinks.dart';
 export 'src/protocols/artnet.dart';
 export 'src/protocols/sacn.dart';

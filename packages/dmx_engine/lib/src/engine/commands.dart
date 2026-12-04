@@ -1,3 +1,5 @@
+import '../effects/effect.dart';
+import '../effects/effect_layer.dart';
 import '../fixtures/limits.dart';
 import '../fixtures/render.dart';
 
@@ -177,4 +179,61 @@ class SetUniverseChannel extends EngineCommand {
 
 class ClearProgrammer extends EngineCommand {
   const ClearProgrammer();
+}
+
+/// Starts (or restarts) effect [id] on [fixtureIds], in that order. Running
+/// it again with the same id replaces it.
+class StartEffect extends EngineCommand {
+  const StartEffect(
+    this.id,
+    this.fixtureIds,
+    this.spec, {
+    this.travelDeg = const {},
+    this.level = 1,
+  });
+  final String id;
+  final List<String> fixtureIds;
+  final EffectSpec spec;
+
+  /// Real pan/tilt travel per fixture, so a size in degrees comes out the
+  /// same on every model. Missing fixtures use [defaultTravelDeg].
+  final Map<String, TravelDeg> travelDeg;
+  final double level;
+}
+
+class StopEffect extends EngineCommand {
+  const StopEffect(this.id);
+  final String id;
+}
+
+class StopAllEffects extends EngineCommand {
+  const StopAllEffects();
+}
+
+/// How much of a running effect is applied, 0–1.
+class SetEffectLevel extends EngineCommand {
+  const SetEffectLevel(this.id, this.level);
+  final String id;
+  final double level;
+}
+
+/// Tempo for every effect, in beats per minute (clamped to 20–300).
+class SetTempo extends EngineCommand {
+  const SetTempo(this.bpm);
+  final double bpm;
+}
+
+/// Makes now a beat (or with [bar], the start of a bar).
+class ResyncBeat extends EngineCommand {
+  const ResyncBeat({this.bar = false});
+  final bool bar;
+}
+
+/// Sets group [groupId]'s master, which scales the intensity of
+/// [fixtureIds]. A null [level] removes it.
+class SetGroupMaster extends EngineCommand {
+  const SetGroupMaster(this.groupId, this.fixtureIds, this.level);
+  final String groupId;
+  final List<String> fixtureIds;
+  final double? level;
 }
