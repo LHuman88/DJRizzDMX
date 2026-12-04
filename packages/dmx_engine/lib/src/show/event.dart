@@ -173,7 +173,13 @@ const eventFileFormat = 'djrizzdmx.event';
 
 /// The schema version this build writes. Bump it for any change an older
 /// build would misread, and add a step to [EventCodec.migrations].
-const eventSchemaVersion = 1;
+///
+/// History:
+/// * 1: first release.
+/// * 2: fixtures may carry pan/tilt `limits`. Nothing else changed, so
+///   schema 1 files upgrade as they are; the bump makes an older app refuse
+///   a file with limits rather than drop them without a word.
+const eventSchemaVersion = 2;
 
 /// Something wrong with an event file. [path] points at the bad field.
 class EventFileException implements Exception {
@@ -206,10 +212,14 @@ class EventCodec {
     this.currentVersion = eventSchemaVersion,
   });
 
-  /// Migration steps by the version they upgrade from. Empty while there
-  /// is only schema 1. Example for a future schema 2:
-  /// `{1: (json) => {...json, 'schemaVersion': 2, 'cues': []}}`.
-  static const Map<int, EventMigration> defaultMigrations = {};
+  /// Migration steps by the version they upgrade from.
+  static const Map<int, EventMigration> defaultMigrations = {
+    1: _from1,
+  };
+
+  /// Schema 1 → 2: limits are new and optional, so nothing to convert.
+  static Map<String, dynamic> _from1(Map<String, dynamic> json) =>
+      {...json, 'schemaVersion': 2};
 
   final String appVersion;
   final Map<int, EventMigration> migrations;

@@ -1,6 +1,7 @@
 import 'package:dmx_engine/dmx_engine.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../controls/limits_editor.dart';
 import '../rig_controller.dart';
 
 /// Where each fixture sits: start address, universe and DMX mode (channel
@@ -284,6 +285,15 @@ class _PatchPageState extends State<PatchPage> {
                 ],
               ],
             ),
+            if (hasPanTilt) ...[
+              const Divider(height: 24),
+              PanTiltLimitsEditor(
+                id: e.id,
+                limits: e.limits,
+                travel: rig.travelDeg(e),
+                onChanged: (l) => _update(e.copyWith(limits: l)),
+              ),
+            ],
             for (final i in issues)
               Padding(
                 padding: const EdgeInsets.only(top: 6),

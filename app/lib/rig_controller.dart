@@ -3,6 +3,24 @@ import 'dart:async';
 import 'package:dmx_engine/dmx_engine.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'units.dart';
+
+/// Factory pan/tilt travel in degrees for the target fixtures (Focus Hybrid
+/// and Hydro Spot 1 can be switched to 630° pan in their menus).
+const defaultTravel = {
+  Fixtures.focusHybrid: (pan: 540.0, tilt: 270.0),
+  Fixtures.hydroSpot1: (pan: 540.0, tilt: 270.0),
+  Fixtures.hydroBeamX12: (pan: 540.0, tilt: 270.0),
+};
+
+/// A new event's room: 30 × 40 ft, 12 ft high, back wall 3 ft behind the DJ.
+Venue defaultVenue() => Venue.room(
+  width: fromFeet(30),
+  depth: fromFeet(40),
+  height: fromFeet(12),
+  behindDj: fromFeet(3),
+);
+
 /// What the manual control pages have set on one fixture. Mirrors the
 /// engine's programmer state so sliders don't wait for a snapshot.
 class ManualState {
@@ -59,7 +77,7 @@ class RigController extends ChangeNotifier {
   String eventNotes = '';
   DateTime eventCreated = DateTime.now().toUtc();
   OutputSettings output = const OutputSettings();
-  Venue venue = Venue.room(width: 10, depth: 12, height: 4);
+  Venue venue = defaultVenue();
   final Map<String, FixturePlacement> _placements = {};
   List<Scene> _scenes = [];
   Map<String, dynamic> _extensions = const {};
@@ -95,6 +113,14 @@ class RigController extends ChangeNotifier {
 
   FixtureControlLayout layoutOf(FixturePatchEntry e) =>
       FixtureControlLayout.of(profileOf(e), modeOf(e));
+
+  /// Full pan and tilt travel of [e] in degrees: from its venue placement
+  /// if it has one, otherwise the factory figures.
+  ({double pan, double tilt}) travelDeg(FixturePatchEntry e) {
+    final p = _placements[e.id];
+    if (p != null) return (pan: p.panRangeDeg, tilt: p.tiltRangeDeg);
+    return defaultTravel[e.profileKey] ?? (pan: 540.0, tilt: 270.0);
+  }
 
   ManualState manual(String id) => _manual.putIfAbsent(id, ManualState.new);
 
@@ -159,7 +185,12 @@ class RigController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Moves fixture [id]'s head, held inside its pan/tilt limits. The
+  /// engine clamps as well; clamping here keeps the controls honest about
+  /// where the head really is.
   void setPanTilt(String id, double pan, double tilt) {
+    final limits = entry(id)?.limits ?? PanTiltLimits.none;
+    (pan: pan, tilt: tilt) = limits.clamp(pan, tilt);
     manual(id)
       ..pan = pan
       ..tilt = tilt;
@@ -295,7 +326,11 @@ class RigController extends ChangeNotifier {
     final from = m.pan != null && m.tilt != null
         ? (pan: m.pan!, tilt: m.tilt!)
         : null;
-    final aim = p.aimAt(target, from: from);
+    final aim = p.aimAt(
+      target,
+      from: from,
+      limits: entry(id)?.limits ?? PanTiltLimits.none,
+    );
     if (aim == null) return false;
     setPanTilt(id, aim.pan, aim.tilt);
     return true;
@@ -374,8 +409,11 @@ class RigController extends ChangeNotifier {
         final from = pan != null && tilt != null
             ? (pan: pan, tilt: tilt)
             : null;
-        final aim = place.aimAt(look.aimTarget!, from: from);
+        final aim = place.aimAt(look.aimTarget!, from: from, limits: e.limits);
         if (aim != null) (pan, tilt) = (aim.pan, aim.tilt);
+      }
+      if (pan != null && tilt != null) {
+        (pan: pan, tilt: tilt) = e.limits.clamp(pan, tilt);
       }
       final m = manual(e.id)
         ..intensity = look.intensity

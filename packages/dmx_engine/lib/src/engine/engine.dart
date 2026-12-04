@@ -95,6 +95,7 @@ class DmxEngine {
               address: f.address,
               invertPan: f.invertPan,
               invertTilt: f.invertTilt,
+              limits: f.limits,
             ),
         ]);
         state.fixtures.removeWhere((id, _) => state.patch.byId(id) == null);

@@ -190,9 +190,10 @@ void main() {
 
       final z = find.byKey(const Key('place:spot-1:z'));
       await tester.scrollUntilVisible(z, 100, scrollable: list);
-      await tester.enterText(z, '3.5');
+      // Lengths are typed in feet and stored in metres.
+      await tester.enterText(z, '11.5');
       await tester.pump();
-      expect(rig.placement('spot-1')!.position.z, 3.5);
+      expect(rig.placement('spot-1')!.position.z, closeTo(11.5 * 0.3048, 1e-9));
 
       final aim = find.byKey(const Key('aim:spot-1:wall-front'));
       await tester.scrollUntilVisible(aim, 100, scrollable: list);
