@@ -284,7 +284,8 @@ class Renderer {
         }
       } else {
         coarse = slot.channel.defaultValue;
-        fine = 0;
+        // A default of full (255) means all the way, fine byte included.
+        fine = coarse == 255 ? 255 : 0;
       }
       frame[index] = slot.byte == 0 ? coarse : fine;
     }

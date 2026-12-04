@@ -326,29 +326,23 @@ class _PlacementCard extends StatelessWidget {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     const Text('Aim test:'),
-                    for (final (sid, label) in const [
-                      ('floor', 'Floor centre'),
-                      ('wall-front', 'Front wall'),
-                      ('wall-left', 'Left wall'),
-                      ('wall-right', 'Right wall'),
-                    ])
-                      if (rig.venue.surface(sid) case final s?)
-                        OutlinedButton(
-                          key: Key('aim:$id:$sid'),
-                          onPressed: () {
-                            if (!rig.aimAt(id, s.centre)) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    '${entry.label} cannot reach '
-                                    'the ${label.toLowerCase()} within its travel and limits',
-                                  ),
+                    for (final a in rig.venue.aimTestPoints)
+                      OutlinedButton(
+                        key: Key('aim:$id:${a.id}'),
+                        onPressed: () {
+                          if (!rig.aimAt(id, a.point)) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  '${entry.label} cannot reach '
+                                  '${a.label} within its travel and limits',
                                 ),
-                              );
-                            }
-                          },
-                          child: Text(label),
-                        ),
+                              ),
+                            );
+                          }
+                        },
+                        child: Text(a.label),
+                      ),
                   ],
                 ),
               ],

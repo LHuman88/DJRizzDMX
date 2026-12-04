@@ -203,6 +203,24 @@ void main() {
       final m = rig.manual('spot-1');
       final hit = rig.placement('spot-1')!.hit(rig.venue, m.pan!, m.tilt!)!;
       expect(hit.surface.id, 'wall-front');
+
+      // The new presets are there too, and aim where they say.
+      final corner = find.byKey(const Key('aim:spot-1:corner-fr'));
+      await tester.scrollUntilVisible(corner, 100, scrollable: list);
+      await tester.pumpAndSettle();
+      await tester.tap(corner);
+      await tester.pump();
+      final target = rig.venue.aimTestPoints
+          .firstWhere((a) => a.id == 'corner-fr')
+          .point;
+      final dir = rig
+          .placement('spot-1')!
+          .beamDirection(rig.manual('spot-1').pan!, rig.manual('spot-1').tilt!);
+      final want = (target - rig.placement('spot-1')!.position).normalized;
+      expect(dir.distanceTo(want), lessThan(1e-3));
+      for (final sid in ['ceiling', 'wall-back', 'corner-fl', 'corner-bl']) {
+        expect(find.byKey(Key('aim:spot-1:$sid')), findsOneWidget);
+      }
       expect(tester.takeException(), isNull);
     });
   }

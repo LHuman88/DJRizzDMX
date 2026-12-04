@@ -3376,6 +3376,7 @@ const Map<String, String> builtinFixtureJson = {
       "fineChannelAliases": [
         "Focus fine"
       ],
+      "defaultValue": 255,
       "capability": {
         "type": "Focus",
         "distanceStart": "near",
