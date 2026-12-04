@@ -43,7 +43,7 @@ class _HomePageState extends State<HomePage> {
   EventSession? _session;
   AppSettings? _settings;
   MusicController? _music;
-  AiBuskController? _busk;
+  AiBuskController? _aiBusk;
   late final AppLifecycleListener _lifecycle;
 
   /// The event session, once the engine is up. For tests.
@@ -109,7 +109,7 @@ class _HomePageState extends State<HomePage> {
       );
       await settings.load();
       final music = MusicController(settings: settings);
-      final busk = AiBuskController(
+      final aiBusk = AiBuskController(
         rig: rig,
         music: music,
         settings: settings,
@@ -118,7 +118,7 @@ class _HomePageState extends State<HomePage> {
             : File('${dir.path}/ai-busk-designs.json'),
       );
       if (!mounted) {
-        busk.dispose();
+        aiBusk.dispose();
         music.dispose();
         session.dispose();
         rig.dispose();
@@ -131,7 +131,7 @@ class _HomePageState extends State<HomePage> {
         _session = session;
         _settings = settings;
         _music = music;
-        _busk = busk;
+        _aiBusk = aiBusk;
       });
       // Audio and song watching start after the UI is up; a missing
       // microphone or permission never blocks the show.
@@ -148,8 +148,8 @@ class _HomePageState extends State<HomePage> {
   @override
   void dispose() {
     _lifecycle.dispose();
-    _busk?.stop();
-    _busk?.dispose();
+    _aiBusk?.stop();
+    _aiBusk?.dispose();
     _music?.dispose();
     _settings?.dispose();
     _session?.dispose();
@@ -170,12 +170,12 @@ class _HomePageState extends State<HomePage> {
     final rig = _rig;
     final session = _session;
     final music = _music;
-    final busk = _busk;
+    final aiBusk = _aiBusk;
     final settings = _settings;
     if (rig == null ||
         session == null ||
         music == null ||
-        busk == null ||
+        aiBusk == null ||
         settings == null) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
@@ -187,7 +187,7 @@ class _HomePageState extends State<HomePage> {
       ),
       1 => PatchPage(key: ValueKey(rig.eventId), rig: rig),
       2 => VenuePage(rig: rig),
-      3 => MusicPage(music: music, busk: busk, settings: settings),
+      3 => MusicPage(music: music, busk: aiBusk, settings: settings),
       4 => EventPage(rig: rig, session: session),
       _ => OutputPage(rig: rig, highlightId: _selectedId),
     };
