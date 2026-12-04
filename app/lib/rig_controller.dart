@@ -39,6 +39,23 @@ class ManualState {
       raw.isEmpty;
 }
 
+/// A group effect the app has started.
+class RunningGroupEffect {
+  RunningGroupEffect({
+    required this.runId,
+    required this.groupId,
+    required this.name,
+    required this.spec,
+    this.level = 1,
+  });
+
+  final String runId;
+  final String groupId;
+  final String name;
+  final EffectSpec spec;
+  double level;
+}
+
 /// The app's view of the rig: the patch, what each fixture is set to, and
 /// the latest engine snapshot. Pages read from it and call its methods; it
 /// turns those into engine commands.
@@ -80,7 +97,16 @@ class RigController extends ChangeNotifier {
   Venue venue = defaultVenue();
   final Map<String, FixturePlacement> _placements = {};
   List<Scene> _scenes = [];
+  List<FixtureGroup> _groups = [];
+  List<EffectPreset> _effectPresets = [];
   Map<String, dynamic> _extensions = const {};
+
+  // Live group state: not saved.
+  final Map<String, double> _groupMasters = {};
+  final Map<String, RunningGroupEffect> _running = {};
+  int _runCounter = 0;
+  double bpm = 120;
+  final List<DateTime> _taps = [];
 
   /// True when the event has changes that are not in its file.
   bool dirty = false;
@@ -89,6 +115,16 @@ class RigController extends ChangeNotifier {
   int revision = 0;
 
   List<Scene> get scenes => List.unmodifiable(_scenes);
+
+  /// Fixture groups, in display order. Each group's fixture order drives
+  /// chases, phase spread and fans.
+  List<FixtureGroup> get groups => List.unmodifiable(_groups);
+
+  /// Effects saved in this event.
+  List<EffectPreset> get effectPresets => List.unmodifiable(_effectPresets);
+
+  FixtureGroup? group(String id) =>
+      _groups.where((g) => g.id == id).firstOrNull;
 
   FixturePlacement? placement(String id) => _placements[id];
 
@@ -148,6 +184,8 @@ class RigController extends ChangeNotifier {
     _patch = List.of(entries);
     _manual.removeWhere((id, _) => entry(id) == null);
     _placements.removeWhere((id, _) => entry(id) == null);
+    final ids = [for (final e in _patch) e.id];
+    _groups = [for (final g in _groups) g.prunedTo(ids)];
     engine.send(SetPatch(_patch));
     // The engine drops state for removed fixtures but keeps the rest; resend
     // so a fixture that changed mode picks up channels it didn't have.
@@ -336,6 +374,354 @@ class RigController extends ChangeNotifier {
     return true;
   }
 
+  // ---- Groups ----
+
+  String _newGroupId() => 'g-${ShowEvent.newId().substring(0, 8)}';
+
+  /// Adds a group of [fixtureIds] (kept in the order given).
+  FixtureGroup addGroup(String name, List<String> fixtureIds) {
+    final g = FixtureGroup(
+      id: _newGroupId(),
+      name: name,
+      fixtureIds: [
+        for (final id in fixtureIds.toSet())
+          if (entry(id) != null) id,
+      ],
+    );
+    _groups = [..._groups, g];
+    _eventChanged();
+    return g;
+  }
+
+  /// Renames group [id] and/or changes its members or their order.
+  void updateGroup(String id, {String? name, List<String>? fixtureIds}) {
+    final g = group(id);
+    if (g == null) return;
+    final next = g.copyWith(
+      name: name,
+      fixtureIds: fixtureIds == null
+          ? null
+          : [
+              for (final f in fixtureIds.toSet())
+                if (entry(f) != null) f,
+            ],
+    );
+    _groups = [for (final x in _groups) x.id == id ? next : x];
+    // Running effects and the master follow the new membership.
+    if (fixtureIds != null) {
+      for (final r in _running.values.where((r) => r.groupId == id).toList()) {
+        _sendEffect(r, next);
+      }
+      final m = _groupMasters[id];
+      if (m != null) engine.send(SetGroupMaster(id, next.fixtureIds, m));
+    }
+    _eventChanged();
+  }
+
+  void deleteGroup(String id) {
+    stopGroupEffects(id);
+    if (_groupMasters.remove(id) != null) {
+      engine.send(SetGroupMaster(id, const [], null));
+    }
+    _groups = [
+      for (final g in _groups)
+        if (g.id != id) g,
+    ];
+    _eventChanged();
+  }
+
+  /// Moves group [id] to [index] in the list.
+  void moveGroup(String id, int index) {
+    final g = group(id);
+    if (g == null) return;
+    final list = [..._groups]..remove(g);
+    list.insert(index.clamp(0, list.length), g);
+    _groups = list;
+    _eventChanged();
+  }
+
+  /// Adds the suggested groups (one per model with two or more units,
+  /// Movers, All) that the event doesn't have yet. Returns how many.
+  int addSuggestedGroups() {
+    final have = {for (final g in _groups) g.id};
+    final names = {for (final g in _groups) g.name.toLowerCase()};
+    final add = [
+      for (final g in FixtureGroup.suggest(_patch, library))
+        if (!have.contains(g.id) && !names.contains(g.name.toLowerCase())) g,
+    ];
+    if (add.isEmpty) return 0;
+    _groups = [..._groups, ...add];
+    _eventChanged();
+    return add.length;
+  }
+
+  List<FixturePatchEntry> _members(String groupId) => [
+    for (final id in group(groupId)?.fixtureIds ?? const <String>[]) ?entry(id),
+  ];
+
+  void setGroupIntensity(String groupId, double v) {
+    for (final e in _members(groupId)) {
+      manual(e.id).intensity = v;
+      engine.send(SetFixtureState(e.id, FixtureUpdate(intensity: v)));
+    }
+    notifyListeners();
+  }
+
+  /// Sets every member's colour. Pars mix it; wheel fixtures snap to the
+  /// nearest slot.
+  void setGroupColor(String groupId, Rgb color) {
+    for (final e in _members(groupId)) {
+      // Hand the emitters back to the colour, as the swatches do.
+      final emitters = [
+        for (final c in profileOf(e).channels.values)
+          if (c.role == ChannelRole.colorIntensity) c.key,
+      ];
+      setColor(e.id, color, emitters: emitters);
+    }
+  }
+
+  /// Points every moving member at the same [pan]/[tilt] (each held inside
+  /// its own limits).
+  void setGroupPanTilt(String groupId, double pan, double tilt) {
+    for (final e in _members(groupId)) {
+      if (!_moves(e)) continue;
+      setPanTilt(e.id, pan, tilt);
+    }
+  }
+
+  bool _moves(FixturePatchEntry e) =>
+      profileOf(e).channels.values
+          .any((c) => c.role == ChannelRole.pan || c.role == ChannelRole.tilt);
+
+  /// The mean pan/tilt of the group's moving members (0.5 where unset).
+  ({double pan, double tilt})? groupPosition(String groupId) {
+    final movers = _members(groupId).where(_moves).toList();
+    if (movers.isEmpty) return null;
+    var p = 0.0, t = 0.0;
+    for (final e in movers) {
+      p += manual(e.id).pan ?? 0.5;
+      t += manual(e.id).tilt ?? 0.5;
+    }
+    return (pan: p / movers.length, tilt: t / movers.length);
+  }
+
+  /// Fans the group's movers out around their shared centre: [panDeg] and
+  /// [tiltDeg] are the total spread from the first mover to the last, in
+  /// real degrees. [mirror] makes a V (ends out, middle in). 0 brings them
+  /// back together. Each head stays inside its limits.
+  void fanGroup(
+    String groupId, {
+    double panDeg = 0,
+    double tiltDeg = 0,
+    bool mirror = false,
+    ({double pan, double tilt})? centre,
+  }) {
+    final movers = _members(groupId).where(_moves).toList();
+    if (movers.isEmpty) return;
+    final c = centre ?? groupPosition(groupId)!;
+    final panFan = EffectMath.fan(movers.length, panDeg, mirror: mirror);
+    final tiltFan = EffectMath.fan(movers.length, tiltDeg, mirror: mirror);
+    for (var i = 0; i < movers.length; i++) {
+      final travel = travelDeg(movers[i]);
+      setPanTilt(
+        movers[i].id,
+        c.pan + panFan[i] / travel.pan,
+        c.tilt + tiltFan[i] / travel.tilt,
+      );
+    }
+  }
+
+  /// Aims every placed mover in the group at [target]. Returns how many
+  /// could reach it.
+  int aimGroupAt(String groupId, Vec3 target) {
+    var n = 0;
+    for (final e in _members(groupId)) {
+      if (_moves(e) && aimAt(e.id, target)) n++;
+    }
+    return n;
+  }
+
+  /// Every member back to defaults, and the group's effects stopped.
+  void resetGroup(String groupId) {
+    stopGroupEffects(groupId);
+    for (final e in _members(groupId)) {
+      resetFixture(e.id);
+    }
+  }
+
+  // ---- Group masters ----
+
+  double groupMaster(String groupId) => _groupMasters[groupId] ?? 1;
+
+  /// Scales the intensity of the group's fixtures (after effects).
+  void setGroupMaster(String groupId, double level) {
+    final g = group(groupId);
+    if (g == null) return;
+    level = level.clamp(0.0, 1.0);
+    if (level >= 1) {
+      _groupMasters.remove(groupId);
+      engine.send(SetGroupMaster(groupId, const [], null));
+    } else {
+      _groupMasters[groupId] = level;
+      engine.send(SetGroupMaster(groupId, g.fixtureIds, level));
+    }
+    notifyListeners();
+  }
+
+  // ---- Group effects ----
+
+  /// Effects running now, in start order.
+  List<RunningGroupEffect> get runningEffects =>
+      List.unmodifiable(_running.values);
+
+  List<RunningGroupEffect> effectsOn(String groupId) => [
+    for (final r in _running.values)
+      if (r.groupId == groupId) r,
+  ];
+
+  void _sendEffect(RunningGroupEffect r, FixtureGroup g) {
+    engine.send(
+      StartEffect(
+        r.runId,
+        g.fixtureIds,
+        r.spec,
+        travelDeg: {
+          for (final id in g.fixtureIds)
+            if (entry(id) case final e?) id: travelDeg(e),
+        },
+        level: r.level,
+      ),
+    );
+  }
+
+  /// Runs [spec] on group [groupId]. By default it replaces any effect
+  /// already running on the group for the same attribute, so tapping a new
+  /// colour effect swaps the old one out. Returns the run id.
+  String? startGroupEffect(
+    String groupId,
+    EffectSpec spec, {
+    String? name,
+    double level = 1,
+    bool replace = true,
+  }) {
+    final g = group(groupId);
+    if (g == null) return null;
+    if (replace) {
+      for (final r in effectsOn(groupId)) {
+        if (r.spec.attribute == spec.attribute) {
+          _running.remove(r.runId);
+          engine.send(StopEffect(r.runId));
+        }
+      }
+    }
+    final r = RunningGroupEffect(
+      runId: 'fx${++_runCounter}',
+      groupId: groupId,
+      name: name ?? spec.attribute.name,
+      spec: spec,
+      level: level.clamp(0.0, 1.0),
+    );
+    _running[r.runId] = r;
+    _sendEffect(r, g);
+    notifyListeners();
+    return r.runId;
+  }
+
+  /// Changes a running effect's parameters without restarting its phase
+  /// from scratch in the UI's eyes (same run id).
+  void updateEffect(String runId, EffectSpec spec) {
+    final r = _running[runId];
+    final g = r == null ? null : group(r.groupId);
+    if (r == null || g == null) return;
+    final next = RunningGroupEffect(
+      runId: runId,
+      groupId: r.groupId,
+      name: r.name,
+      spec: spec,
+      level: r.level,
+    );
+    _running[runId] = next;
+    _sendEffect(next, g);
+    notifyListeners();
+  }
+
+  void stopEffect(String runId) {
+    if (_running.remove(runId) == null) return;
+    engine.send(StopEffect(runId));
+    notifyListeners();
+  }
+
+  void stopGroupEffects(String groupId) {
+    for (final r in effectsOn(groupId)) {
+      _running.remove(r.runId);
+      engine.send(StopEffect(r.runId));
+    }
+    notifyListeners();
+  }
+
+  void stopAllEffects() {
+    _running.clear();
+    engine.send(const StopAllEffects());
+    notifyListeners();
+  }
+
+  void setEffectLevel(String runId, double level) {
+    final r = _running[runId];
+    if (r == null) return;
+    r.level = level.clamp(0.0, 1.0);
+    engine.send(SetEffectLevel(runId, r.level));
+    notifyListeners();
+  }
+
+  // ---- Tempo ----
+
+  void setTempo(double value) {
+    bpm = value.clamp(20, 300).toDouble();
+    engine.send(SetTempo(bpm));
+    notifyListeners();
+  }
+
+  /// Tap tempo: the average of the last few taps sets the BPM, and the tap
+  /// lands on the beat. A gap over 2 s starts again.
+  void tapTempo([DateTime? now]) {
+    now ??= DateTime.now();
+    if (_taps.isNotEmpty &&
+        now.difference(_taps.last) > const Duration(seconds: 2)) {
+      _taps.clear();
+    }
+    _taps.add(now);
+    if (_taps.length > 5) _taps.removeAt(0);
+    if (_taps.length >= 2) {
+      final span = _taps.last.difference(_taps.first).inMicroseconds / 1e6;
+      setTempo(60 * (_taps.length - 1) / span);
+    }
+    resyncBeat();
+  }
+
+  void resyncBeat({bool bar = false}) => engine.send(ResyncBeat(bar: bar));
+
+  // ---- Saved effects ----
+
+  EffectPreset saveEffectPreset(String name, String? groupId, EffectSpec spec) {
+    final p = EffectPreset(
+      id: 'fx-${ShowEvent.newId().substring(0, 8)}',
+      name: name,
+      groupId: groupId,
+      spec: spec,
+    );
+    _effectPresets = [..._effectPresets, p];
+    _eventChanged();
+    return p;
+  }
+
+  void deleteEffectPreset(String id) {
+    _effectPresets = [
+      for (final p in _effectPresets)
+        if (p.id != id) p,
+    ];
+    _eventChanged();
+  }
+
   // ---- Scenes ----
 
   Map<String, FixtureLook> _currentLooks() => {
@@ -442,6 +828,8 @@ class RigController extends ChangeNotifier {
     output: output,
     venue: venue,
     scenes: _scenes,
+    groups: _groups,
+    effects: _effectPresets,
     extensions: _extensions,
   );
 
@@ -471,6 +859,14 @@ class RigController extends ChangeNotifier {
       ..clear()
       ..addAll({for (final f in event.fixtures) f.id: ?f.placement});
     _scenes = List.of(event.scenes);
+    _groups = List.of(event.groups);
+    _effectPresets = List.of(event.effects);
+    _running.clear();
+    engine.send(const StopAllEffects());
+    for (final id in _groupMasters.keys) {
+      engine.send(SetGroupMaster(id, const [], null));
+    }
+    _groupMasters.clear();
     _extensions = event.extensions;
     output = event.output;
     engine.setOutputs(output.configs);
