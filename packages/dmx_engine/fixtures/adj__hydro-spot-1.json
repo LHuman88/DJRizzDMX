@@ -10,7 +10,7 @@
       "DJRizzDMX"
     ],
     "createDate": "2026-11-30",
-    "lastModifyDate": "2026-11-30"
+    "lastModifyDate": "2026-12-02"
   },
   "links": {
     "manual": [
@@ -165,31 +165,38 @@
     "Gobo Wheel": {
       "slots": [
         {
-          "type": "Open"
+          "type": "Open",
+          "djrizzGobo": "open"
         },
         {
           "type": "Gobo",
-          "name": "Dotted Tunnel"
+          "name": "Dotted Tunnel",
+          "djrizzGobo": "ring-of-dots"
         },
         {
           "type": "Gobo",
-          "name": "Scattered Triangles"
+          "name": "Scattered Triangles",
+          "djrizzGobo": "triangles-scatter"
         },
         {
           "type": "Gobo",
-          "name": "Swipe"
+          "name": "Swipe",
+          "djrizzGobo": "waves"
         },
         {
           "type": "Gobo",
-          "name": "Flower Petals"
+          "name": "Flower Petals",
+          "djrizzGobo": "petals-8"
         },
         {
           "type": "Gobo",
-          "name": "Starry Night"
+          "name": "Starry Night",
+          "djrizzGobo": "dots-dense"
         },
         {
           "type": "Gobo",
-          "name": "Swirl"
+          "name": "Swirl",
+          "djrizzGobo": "vortex"
         }
       ]
     }
@@ -1675,7 +1682,8 @@
   "djrizz": {
     "notes": [
       "Goes to sleep after a few minutes without DMX, so output must run continuously.",
-      "Colour wheel slot colours are approximations of the named filters."
+      "Colour wheel slot colours are approximations of the named filters.",
+      "Gobo icons follow the wheel drawing on page 15 of ADJ's user manual."
     ]
   }
 }

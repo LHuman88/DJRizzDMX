@@ -16,6 +16,7 @@ class FixtureProfile {
     required this.modes,
     required this.wheels,
     this.notes = const [],
+    this.controlHints = const {},
   });
 
   /// Stable id, e.g. `adj/focus-hybrid`.
@@ -27,6 +28,11 @@ class FixtureProfile {
   final List<FixtureMode> modes;
   final Map<String, Wheel> wheels;
   final List<String> notes;
+
+  /// Optional per-channel UI hints from `djrizz.controls`, keyed by channel
+  /// key. See [ControlHint]. Most profiles need none: controls are derived
+  /// from the capabilities.
+  final Map<String, ControlHint> controlHints;
 
   String get displayName => '$manufacturer $name';
 
@@ -88,6 +94,10 @@ class FixtureProfile {
       modes: modes,
       wheels: wheels,
       notes: ((djrizz['notes'] as List?) ?? const []).cast<String>(),
+      controlHints: {
+        for (final e in ((djrizz['controls'] as Map?) ?? const {}).entries)
+          e.key as String: ControlHint.fromJson(e.value as Map),
+      },
     );
   }
 
@@ -212,6 +222,91 @@ class Capability {
 
   int get midpoint => (start + end) ~/ 2;
 
+  /// True when the value inside the range matters (a speed, angle or
+  /// amount that sweeps from start to end), rather than every value in the
+  /// range doing the same thing.
+  bool get isProportional =>
+      end > start &&
+      (props.keys.any((k) => k.endsWith('Start')) ||
+          const {
+            'Intensity',
+            'ColorIntensity',
+            'Pan',
+            'Tilt',
+            'Focus',
+            'Zoom',
+            'Iris',
+            'Frost',
+            'PanTiltSpeed',
+            'EffectSpeed',
+          }.contains(type));
+
+  /// A short human label, e.g. `Red`, `Strobe slow→fast`, `Rotate fast CW→slow CW`.
+  /// Wheel slot names come from [profile].
+  String describe([FixtureProfile? profile]) {
+    String sweep(String key) {
+      final a = props['${key}Start'];
+      final b = props['${key}End'];
+      String tidy(Object? v) =>
+          '$v'.replaceAllMapped(RegExp(r'(\d)deg\b'), (m) => '${m[1]}°');
+      if (a != null && b != null) {
+        return a == b ? tidy(a) : '${tidy(a)}–${tidy(b)}';
+      }
+      return props[key] == null ? '' : tidy(props[key]);
+    }
+
+    String join(List<String?> parts) =>
+        parts.where((p) => p != null && p.isNotEmpty).join(' ');
+
+    String? slotName(num? n) {
+      final w = profile?.wheels[wheel];
+      if (w == null || n == null) return null;
+      String nameOf(int i) {
+        if (i < 1 || i > w.slots.length) return '?';
+        final s = w.slots[i - 1];
+        return s.name ?? s.type;
+      }
+
+      if (n == n.roundToDouble()) return nameOf(n.toInt());
+      return '${nameOf(n.floor())} / ${nameOf(n.ceil())}';
+    }
+
+    final label = switch (type) {
+      'WheelSlot' => join([slotName(slotNumber) ?? 'Slot $slotNumber']),
+      'WheelShake' =>
+        join(['Shake', slotName(slotNumber), sweep('shakeSpeed')]),
+      'WheelRotation' ||
+      'WheelSlotRotation' ||
+      'PrismRotation' =>
+        props.containsKey('angleStart')
+            ? join(['Index', sweep('angle')])
+            : sweep('speed') == 'stop'
+                ? 'Stop rotation'
+                : join(['Rotate', sweep('speed')]),
+      'ShutterStrobe' =>
+        join([_words(props['shutterEffect'] as String?), sweep('speed')]),
+      'Effect' => join([props['effectName'] as String?, sweep('speed')]),
+      'ColorIntensity' => props['color'] as String? ?? 'Colour',
+      'PanTiltSpeed' || 'EffectSpeed' => join(['Speed', sweep('speed')]),
+      'Focus' => join(['Focus', sweep('distance')]),
+      'Zoom' => join(['Zoom', sweep('angle')]),
+      'Frost' => join(['Frost', sweep('frostIntensity')]),
+      'Pan' || 'Tilt' => join([type, sweep('angle')]),
+      'NoFunction' => 'No function',
+      _ => type,
+    };
+    final c = comment;
+    if (c == null || c.isEmpty) return label;
+    // Generic/NoFunction/Prism ranges are best described by their comment.
+    if (const {'Generic', 'NoFunction', 'Prism', 'Maintenance', 'ColorPreset'}
+        .contains(type)) {
+      return type == 'Prism' && c != 'Open' && !c.startsWith('Prism')
+          ? 'Prism: $c'
+          : c;
+    }
+    return '$label ($c)';
+  }
+
   factory Capability.fromJson(Map json, {bool single = false}) {
     final range = json['dmxRange'] as List?;
     final props = Map<String, dynamic>.from(json)
@@ -244,13 +339,14 @@ class Wheel {
               type: s['type'] as String,
               name: s['name'] as String?,
               colors: ((s['colors'] as List?) ?? const []).cast<String>(),
+              gobo: s['djrizzGobo'] as String?,
             ),
         ],
       );
 }
 
 class WheelSlot {
-  WheelSlot({required this.type, this.name, this.colors = const []});
+  WheelSlot({required this.type, this.name, this.colors = const [], this.gobo});
 
   /// `Open`, `Color`, `Gobo`, `Closed`, ...
   final String type;
@@ -258,6 +354,11 @@ class WheelSlot {
 
   /// Hex colours, e.g. `#ff0000`. Empty for non-colour slots.
   final List<String> colors;
+
+  /// Which drawing the control page shows for this slot, from the
+  /// profile's `djrizzGobo` key (e.g. `spiral`, `aperture-s`, `open`).
+  /// Traced from the gobo wheel drawings in the manufacturer's manual.
+  final String? gobo;
 }
 
 /// A DMX mode: which channel sits at each offset from the start address.
@@ -281,4 +382,37 @@ class ModeSlot {
 
   final ChannelDef channel;
   final int byte;
+}
+
+/// `RandomStrobe` → `Random strobe`.
+String? _words(String? camel) {
+  if (camel == null) return null;
+  final spaced = camel.replaceAllMapped(
+      RegExp(r'(?<=[a-z])([A-Z])'), (m) => ' ${m[1]!.toLowerCase()}');
+  return spaced;
+}
+
+/// Profile-supplied UI hints for one channel, from
+/// `"djrizz": {"controls": {"<channel key>": {...}}}`.
+///
+/// * `control`: force a control type: `fader`, `ranges` or `wheel`.
+/// * `section`: put the control in a section: `intensity`, `position`,
+///   `color`, `gobo`, `prism`, `beam`, `shutter`, `effects`, `speed`, `special`.
+/// * `label`: replace the channel name on the control page.
+/// * `hidden`: leave the channel off the control page.
+class ControlHint {
+  const ControlHint(
+      {this.control, this.section, this.label, this.hidden = false});
+
+  final String? control;
+  final String? section;
+  final String? label;
+  final bool hidden;
+
+  factory ControlHint.fromJson(Map json) => ControlHint(
+        control: json['control'] as String?,
+        section: json['section'] as String?,
+        label: json['label'] as String?,
+        hidden: (json['hidden'] as bool?) ?? false,
+      );
 }

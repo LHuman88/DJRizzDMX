@@ -10,7 +10,7 @@
       "DJRizzDMX"
     ],
     "createDate": "2026-11-30",
-    "lastModifyDate": "2026-11-30"
+    "lastModifyDate": "2026-12-02"
   },
   "links": {
     "manual": [
@@ -100,10 +100,66 @@
         {
           "dmxRange": [
             11,
+            30
+          ],
+          "type": "ColorPreset",
+          "comment": "Colour fade: R 100%, G 0→100%, B 0"
+        },
+        {
+          "dmxRange": [
+            31,
+            50
+          ],
+          "type": "ColorPreset",
+          "comment": "Colour fade: R 100→0%, G 100%, B 0"
+        },
+        {
+          "dmxRange": [
+            51,
+            70
+          ],
+          "type": "ColorPreset",
+          "comment": "Colour fade: R 0, G 100%, B 0→100%"
+        },
+        {
+          "dmxRange": [
+            71,
+            90
+          ],
+          "type": "ColorPreset",
+          "comment": "Colour fade: R 0, G 100→0%, B 100%"
+        },
+        {
+          "dmxRange": [
+            91,
+            110
+          ],
+          "type": "ColorPreset",
+          "comment": "Colour fade: R 0→100%, G 0, B 100%"
+        },
+        {
+          "dmxRange": [
+            111,
+            130
+          ],
+          "type": "ColorPreset",
+          "comment": "Colour fade: R 100%, G 0, B 100→0%"
+        },
+        {
+          "dmxRange": [
+            131,
+            150
+          ],
+          "type": "ColorPreset",
+          "comment": "Colour fade: R 100%, G 0→100%, B 0→100%"
+        },
+        {
+          "dmxRange": [
+            151,
             170
           ],
           "type": "ColorPreset",
-          "comment": "Colour fade presets (RGB sweeps)"
+          "comment": "Colour fade: R 100→0%, G 100→0%, B 100%"
         },
         {
           "dmxRange": [
@@ -265,7 +321,7 @@
           "type": "EffectSpeed",
           "speedStart": "slow",
           "speedEnd": "fast",
-          "comment": "Program speed; sound sensitivity when Programs is 241-255"
+          "comment": "Program speed; when Programs is 241-255 this is sound sensitivity (0-10 no function, 11-255 sensitivity 0-100%)"
         }
       ]
     },

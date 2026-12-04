@@ -10,7 +10,7 @@
       "DJRizzDMX"
     ],
     "createDate": "2026-11-30",
-    "lastModifyDate": "2026-11-30"
+    "lastModifyDate": "2026-12-02"
   },
   "links": {
     "manual": [
@@ -122,39 +122,48 @@
     "Rotating Gobo Wheel": {
       "slots": [
         {
-          "type": "Open"
+          "type": "Open",
+          "djrizzGobo": "open"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 1"
+          "name": "Gobo 1",
+          "djrizzGobo": "bars-2"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 2"
+          "name": "Gobo 2",
+          "djrizzGobo": "dots-radial"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 3"
+          "name": "Gobo 3",
+          "djrizzGobo": "spiral"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 4"
+          "name": "Gobo 4",
+          "djrizzGobo": "sunburst"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 5"
+          "name": "Gobo 5",
+          "djrizzGobo": "cross-x"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 6"
+          "name": "Gobo 6",
+          "djrizzGobo": "ring-of-dots"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 7"
+          "name": "Gobo 7",
+          "djrizzGobo": "rosette"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 8"
+          "name": "Gobo 8",
+          "djrizzGobo": "dots-texture"
         }
       ]
     },
@@ -162,67 +171,83 @@
       "slots": [
         {
           "type": "Open",
-          "name": "Open 8 mm"
+          "name": "Open 8 mm",
+          "djrizzGobo": "open"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 1"
+          "name": "Gobo 1",
+          "djrizzGobo": "aperture-xs"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 2"
+          "name": "Gobo 2",
+          "djrizzGobo": "aperture-s"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 3"
+          "name": "Gobo 3",
+          "djrizzGobo": "aperture-m"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 4"
+          "name": "Gobo 4",
+          "djrizzGobo": "cloud"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 5"
+          "name": "Gobo 5",
+          "djrizzGobo": "shards"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 6"
+          "name": "Gobo 6",
+          "djrizzGobo": "splash"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 7"
+          "name": "Gobo 7",
+          "djrizzGobo": "trefoil"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 8"
+          "name": "Gobo 8",
+          "djrizzGobo": "star-4"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 9"
+          "name": "Gobo 9",
+          "djrizzGobo": "petals-3"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 10"
+          "name": "Gobo 10",
+          "djrizzGobo": "triangle-concave"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 11"
+          "name": "Gobo 11",
+          "djrizzGobo": "bars-4"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 12"
+          "name": "Gobo 12",
+          "djrizzGobo": "dots-few"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 13"
+          "name": "Gobo 13",
+          "djrizzGobo": "ring-of-dots"
         },
         {
           "type": "Gobo",
-          "name": "Gobo 14"
+          "name": "Gobo 14",
+          "djrizzGobo": "dots-cluster"
         },
         {
           "type": "Open",
-          "name": "Open 15 mm"
+          "name": "Open 15 mm",
+          "djrizzGobo": "open"
         }
       ]
     }
@@ -1838,7 +1863,7 @@
             164
           ],
           "type": "Maintenance",
-          "comment": "Pan/tilt speed 2 (hold 5 s)"
+          "comment": "Pan/tilt speed 2"
         },
         {
           "dmxRange": [
@@ -2035,8 +2060,8 @@
   ],
   "djrizz": {
     "notes": [
-      "19ch mode: ADJ's DMX traits sheet leaves channels 12-14 blank. They are assumed to be Prism 2, Prism 2 rotation and Prism 2 macros, as in the 23ch mode. Verify on a real unit.",
-      "Colour wheel slot colours are approximations of the named filters."
+      "Colour wheel slot colours are approximations of the named filters.",
+      "Gobo icons follow the wheel drawings on page 16 of ADJ's user manual (01/30/2023). Static gobos 1-3 are beam reducers (small apertures)."
     ]
   }
 }

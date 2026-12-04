@@ -18,6 +18,8 @@ class FixtureLibrary {
   FixtureProfile operator [](String key) =>
       _profiles[key] ?? (throw ArgumentError('Unknown fixture "$key"'));
 
+  FixtureProfile? tryGet(String key) => _profiles[key];
+
   void add(FixtureProfile profile) => _profiles[profile.key] = profile;
 }
 

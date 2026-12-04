@@ -45,7 +45,9 @@ class FixtureState {
     this.pan,
     this.tilt,
     Map<String, int>? channels,
-  }) : channels = channels ?? {};
+    Map<String, int>? fine,
+  })  : channels = channels ?? {},
+        fine = fine ?? {};
 
   /// 0–1. Defaults to 0, so an untouched fixture is dark.
   double? intensity;
@@ -62,12 +64,17 @@ class FixtureState {
   /// way to drive protected (special-function) channels.
   final Map<String, int> channels;
 
+  /// Fine-byte values to go with [channels], for 16-bit channels (zoom,
+  /// focus) driven raw. Ignored where the mode has no fine byte.
+  final Map<String, int> fine;
+
   FixtureState copy() => FixtureState(
         intensity: intensity,
         color: color,
         pan: pan,
         tilt: tilt,
         channels: Map.of(channels),
+        fine: Map.of(fine),
       );
 }
 
@@ -224,7 +231,8 @@ class Renderer {
       int fine;
       if (raw.containsKey(key)) {
         coarse = raw[key]!;
-        fine = 0;
+        fine =
+            s.channels.containsKey(key) ? (s.fine[key] ?? 0).clamp(0, 255) : 0;
       } else if (norm.containsKey(key)) {
         if (hasFine.contains(key)) {
           final v16 = (norm[key]!.clamp(0.0, 1.0) * 65535).round();
