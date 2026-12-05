@@ -1,0 +1,125 @@
+import 'dart:convert';
+
+import 'package:dmx_engine/dmx_engine.dart';
+import 'package:test/test.dart';
+
+void main() {
+  test('PKCE challenge matches the RFC 7636 example', () {
+    expect(
+        SpotifyPkce.challengeFor('dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'),
+        'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM');
+    final p = SpotifyPkce.generate();
+    expect(p.verifier.length, inInclusiveRange(43, 128));
+  });
+
+  test('authorize URL has the PKCE fields and scopes', () {
+    final c = SpotifyClient(clientId: 'abc');
+    final u = c.authorizeUrl(
+        redirectUri: Uri.parse('http://127.0.0.1:43821/callback'),
+        pkce: SpotifyPkce.generate());
+    expect(u.host, 'accounts.spotify.com');
+    expect(u.queryParameters['code_challenge_method'], 'S256');
+    expect(
+        u.queryParameters['redirect_uri'], 'http://127.0.0.1:43821/callback');
+    expect(u.queryParameters['scope'], contains('user-read-currently-playing'));
+  });
+
+  test('reads now playing, playlist name and queue; refreshes on 401',
+      () async {
+    final calls = <String>[];
+    var first = true;
+    Future<HttpResult> fake(String method, Uri url,
+        {Map<String, String> headers = const {},
+        String? body,
+        Duration timeout = const Duration(seconds: 30)}) async {
+      calls.add('$method ${url.path}');
+      if (url.path == '/api/token') {
+        expect(body, contains('grant_type=refresh_token'));
+        return HttpResult(
+            200, jsonEncode({'access_token': 'new', 'expires_in': 3600}));
+      }
+      if (first) {
+        first = false;
+        return const HttpResult(401, '');
+      }
+      expect(headers['authorization'], 'Bearer new');
+      switch (url.path) {
+        case '/v1/me/player/currently-playing':
+          return HttpResult(
+              200,
+              jsonEncode({
+                'is_playing': true,
+                'progress_ms': 61000,
+                'context': {'type': 'playlist', 'uri': 'spotify:playlist:pl1'},
+                'item': {
+                  'name': 'Levels',
+                  'uri': 'spotify:track:1',
+                  'duration_ms': 200000,
+                  'artists': [
+                    {'name': 'Avicii'},
+                  ],
+                  'album': {'name': 'Levels'},
+                },
+              }));
+        case '/v1/playlists/pl1':
+          return HttpResult(200, jsonEncode({'name': 'Wedding bangers'}));
+        case '/v1/me/player/queue':
+          return HttpResult(
+              200,
+              jsonEncode({
+                'queue': [
+                  {
+                    'type': 'track',
+                    'name': 'Titanium',
+                    'artists': [
+                      {'name': 'David Guetta'},
+                      {'name': 'Sia'},
+                    ],
+                  },
+                ],
+              }));
+      }
+      return const HttpResult(404, '');
+    }
+
+    String? saved;
+    final c = SpotifyClient(
+      clientId: 'abc',
+      transport: fake,
+      tokens: SpotifyTokens(
+          accessToken: 'old',
+          refreshToken: 'r1',
+          expiresAt: DateTime.now().add(const Duration(hours: 1))),
+      onTokens: (t) => saved = t.refreshToken,
+    );
+    final np = (await c.nowPlaying())!;
+    expect(np.title, 'Levels');
+    expect(np.artist, 'Avicii');
+    expect(np.playlist, 'Wedding bangers');
+    expect(np.position, const Duration(seconds: 61));
+    expect(np.upNext.single.artist, 'David Guetta, Sia');
+    expect(saved, 'r1'); // Spotify didn't send a new refresh token.
+    expect(calls, contains('POST /api/token'));
+  });
+
+  test('track keys ignore remaster and version tags', () {
+    expect(NowPlaying.trackKey('Queen', "Don't Stop Me Now - Remastered 2011"),
+        NowPlaying.trackKey('queen', "Don't Stop Me Now"));
+    expect(NowPlaying.trackKey('Avicii', 'Levels (Radio Edit)'),
+        NowPlaying.trackKey('Avicii', 'Levels'));
+  });
+
+  test('Windows media session data becomes NowPlaying', () {
+    final np = NowPlaying.fromPlatform({
+      'title': 'Levels',
+      'artist': 'Avicii',
+      'app': 'Spotify.exe',
+      'playing': true,
+      'positionMs': 1000,
+      'durationMs': 0,
+    })!;
+    expect(np.source, 'Spotify');
+    expect(np.duration, isNull);
+    expect(NowPlaying.fromPlatform({'title': ''}), isNull);
+  });
+}

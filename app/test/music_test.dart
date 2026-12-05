@@ -1,0 +1,332 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:djrizzdmx/ai/ai_busk_controller.dart';
+import 'package:djrizzdmx/home_page.dart';
+import 'package:djrizzdmx/music/audio_input.dart';
+import 'package:djrizzdmx/music/music_controller.dart';
+import 'package:djrizzdmx/rig_controller.dart';
+import 'package:djrizzdmx/settings/app_settings.dart';
+import 'package:dmx_engine/dmx_engine.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'widget_test.dart' show FakeConnection, pumpApp;
+
+/// Kick drum loop at [bpm], mono.
+Float64List kicks(double bpm, double seconds, {double rate = 48000}) {
+  final n = (seconds * rate).round();
+  final out = Float64List(n);
+  for (var t = 0.1; t < seconds; t += 60 / bpm) {
+    final i0 = (t * rate).round();
+    for (var i = 0; i < 0.12 * rate && i0 + i < n; i++) {
+      final tt = i / rate;
+      out[i0 + i] +=
+          0.8 * exp(-tt * 18) * sin(2 * pi * (50 + 90 * exp(-tt * 30)) * tt);
+    }
+  }
+  for (var i = 0; i < n; i++) {
+    out[i] += 0.04 * sin(2 * pi * 220 * i / rate);
+  }
+  return out;
+}
+
+class FakeAudio implements AudioInput {
+  bool started = false;
+
+  @override
+  Future<List<AudioDeviceInfo>> devices() async => const [
+    AudioDeviceInfo(id: 'mic', name: 'USB line-in', loopback: false),
+  ];
+
+  @override
+  Future<AudioChunk> read() async => AudioChunk(Float32List(0), 48000);
+
+  @override
+  Future<int> start({String id = '', bool loopback = false}) async {
+    started = true;
+    return 48000;
+  }
+
+  @override
+  Future<void> stop() async => started = false;
+}
+
+/// Plays back queued reads: an error, then audio at the device's own rate.
+class QueueAudio extends FakeAudio {
+  QueueAudio(this.reads);
+  final List<Object> reads;
+
+  @override
+  Future<AudioChunk> read() async {
+    if (reads.isEmpty) return AudioChunk(Float32List(0), 44100);
+    final r = reads.removeAt(0);
+    if (r is Error) throw r;
+    return r as AudioChunk;
+  }
+}
+
+class NoSong implements SystemNowPlaying {
+  @override
+  Future<NowPlaying?> get() async => null;
+}
+
+String designReply() => jsonEncode({
+  'stop_reason': 'end_turn',
+  'content': [
+    {
+      'type': 'text',
+      'text': jsonEncode({
+        'summary': 'Warm verses, white hits on the chorus',
+        'track': {
+          'recognised': true,
+          'genre': 'disco house',
+          'mood': 'joyful',
+          'bpm': 123,
+        },
+        'palette': [
+          {'name': 'Amber', 'hex': '#ff9900'},
+          {'name': 'White', 'hex': '#ffffff'},
+        ],
+        'sections': [
+          {
+            'name': 'verse',
+            'energy': 3,
+            'accent': 'none',
+            'looks': [
+              {
+                'group': 'all',
+                'intensity': {
+                  'level': 0.7,
+                  'pattern': 'steady',
+                  'cycleBeats': 1,
+                  'spread': 0,
+                },
+                'colour': {
+                  'mode': 'static',
+                  'palette': [0],
+                  'cycleBeats': 4,
+                },
+                'movement': {
+                  'shape': 'circle',
+                  'target': 'floor',
+                  'size': 0.3,
+                  'cycleBeats': 8,
+                  'spread': 0,
+                },
+                'strobe': {'mode': 'off', 'rate': 0},
+                'beam': {
+                  'gobo': 'open',
+                  'prism': false,
+                  'zoom': 'medium',
+                  'frost': false,
+                },
+              },
+            ],
+          },
+        ],
+      }),
+    },
+  ],
+});
+
+void main() {
+  test('music controller finds the beat and emits beat events', () async {
+    final settings = AppSettings();
+    final music = MusicController(
+      settings: settings,
+      audio: FakeAudio(),
+      system: NoSong(),
+    );
+    final beats = <BeatEvent>[];
+    final sub = music.beats.listen(beats.add);
+    final samples = kicks(124, 12);
+    for (var i = 0; i < samples.length; i += 960) {
+      music.feed(
+        Float64List.sublistView(samples, i, min(samples.length, i + 960)),
+      );
+    }
+    await Future<void>.delayed(Duration.zero);
+    expect(music.state.bpm, closeTo(124, 2));
+    expect(beats.length, greaterThan(8));
+    music.setHalfDouble(2);
+    expect(music.bpm, closeTo(248, 4));
+    await sub.cancel();
+    music.dispose();
+  });
+
+  test('a failed read clears, and the device rate is used', () async {
+    final samples = kicks(117, 12, rate: 44100);
+    final reads = <Object>[RangeError.value(44)];
+    for (var i = 0; i < samples.length; i += 22050) {
+      reads.add(
+        AudioChunk(
+          Float32List.fromList(
+            samples.sublist(i, min(samples.length, i + 22050)),
+          ),
+          44100,
+        ),
+      );
+    }
+    final music = MusicController(
+      settings: AppSettings(),
+      audio: QueueAudio(reads),
+      system: NoSong(),
+    );
+    await music.listen(AudioSourceKind.loopback);
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(music.audioError, isNull);
+    while (reads.isNotEmpty) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    // The fake starts at 48 kHz; the chunks say 44.1 kHz.
+    expect(music.state.bpm, closeTo(117, 2));
+    expect(music.isLocked, isTrue);
+    await music.stopListening(remember: false);
+    music.dispose();
+  });
+
+  test('AI Busk plays the fallback at once, then Claude\'s design', () async {
+    final fake = FakeConnection();
+    final rig = RigController(fake);
+    final settings = AppSettings()..claudeApiKey = 'k';
+    final music = MusicController(
+      settings: settings,
+      audio: FakeAudio(),
+      system: NoSong(),
+    );
+    final requests = <Map>[];
+    final reply = Completer<void>();
+    final busk = AiBuskController(
+      rig: rig,
+      music: music,
+      settings: settings,
+      designer: (key, effort) => BuskDesigner(
+        apiKey: key,
+        effort: effort,
+        transport:
+            (
+              method,
+              url, {
+              headers = const {},
+              body,
+              timeout = const Duration(seconds: 30),
+            }) async {
+              requests.add(jsonDecode(body!) as Map);
+              await reply.future;
+              return HttpResult(200, designReply());
+            },
+      ),
+    );
+    music.setNowPlaying(
+      const NowPlaying(
+        title: 'Music Sounds Better With You',
+        artist: 'Stardust',
+      ),
+    );
+    await busk.start();
+    expect(busk.running, isTrue);
+    expect(busk.design!.source, 'fallback');
+    expect(busk.designing, isTrue);
+    fake.sent.clear();
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(fake.sent.whereType<SetFixtureState>(), isNotEmpty);
+
+    reply.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(busk.design!.source, 'claude');
+    expect(busk.design!.summary, contains('Warm verses'));
+    expect(requests.single['model'], 'claude-opus-5-5');
+    expect(busk.cache.length, 1);
+
+    // The same song again comes from the cache, with no new request.
+    busk.stop();
+    await busk.start();
+    expect(busk.design!.source, 'cache');
+    expect(requests, hasLength(1));
+
+    busk.stop();
+    expect(busk.running, isFalse);
+    busk.dispose();
+    music.dispose();
+    rig.dispose();
+  });
+
+  test('without a key AI Busk still runs on the built-in looks', () async {
+    final fake = FakeConnection();
+    final rig = RigController(fake);
+    final settings = AppSettings();
+    final music = MusicController(
+      settings: settings,
+      audio: FakeAudio(),
+      system: NoSong(),
+    );
+    final busk = AiBuskController(rig: rig, music: music, settings: settings);
+    music.setNowPlaying(const NowPlaying(title: 'x', artist: 'y'));
+    await busk.start();
+    expect(busk.design!.source, 'fallback');
+    expect(busk.error, contains('API key'));
+    busk.stop();
+    busk.dispose();
+    music.dispose();
+    rig.dispose();
+  });
+
+  for (final size in const [Size(1400, 1000), Size(820, 1180)]) {
+    testWidgets('music page shows beat, song and AI Busk at ${size.width}', (
+      tester,
+    ) async {
+      await pumpApp(tester, size: size);
+      await tester.tap(find.byKey(const Key('nav:Music')));
+      await tester.pump();
+      expect(find.text('Beat'), findsOneWidget);
+      expect(find.text('AI Busk'), findsOneWidget);
+      if (size.width > 1000) {
+        expect(find.text('Now playing'), findsOneWidget);
+        expect(find.text('Biases'), findsOneWidget);
+      }
+      expect(find.text('Not listening'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('busk-start')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Stop'), findsOneWidget);
+      expect(find.text('Built-in looks'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('busk-start')));
+      await tester.pump();
+      expect(find.text('Start'), findsOneWidget);
+    });
+  }
+
+  testWidgets('live beats drive the busk tempo bar', (tester) async {
+    final fake = await pumpApp(tester);
+    final dynamic home = tester.state(find.byType(HomePage));
+    final music = home.music as MusicController;
+    final samples = kicks(126, 12);
+    for (var i = 0; i < samples.length; i += 960) {
+      music.feed(
+        Float64List.sublistView(samples, i, min(samples.length, i + 960)),
+      );
+    }
+    await tester.pump();
+    expect(music.isLocked, isFalse); // Not listening to a real source.
+    // Pretend the source is on: the tracker is locked, so beats now set
+    // the engine tempo.
+    music.source = AudioSourceKind.input;
+    final more = kicks(126, 3);
+    for (var i = 0; i < more.length; i += 960) {
+      music.feed(Float64List.sublistView(more, i, min(more.length, i + 960)));
+    }
+    await tester.pump();
+    expect(music.isLocked, isTrue);
+    expect((home.rig as RigController).bpm, closeTo(126, 2));
+    expect(fake.sent.whereType<SetTempo>(), isNotEmpty);
+    expect(home.busk.audioTempo, isTrue);
+    await tester.tap(find.byKey(const Key('nav:Busk')));
+    await tester.pump();
+    expect(find.text('BPM · audio'), findsOneWidget);
+    music.source = AudioSourceKind.off;
+  });
+}

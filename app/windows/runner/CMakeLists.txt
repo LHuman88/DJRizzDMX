@@ -7,6 +7,7 @@ project(runner LANGUAGES CXX)
 #
 # Any new source files that you add to the application should be added here.
 add_executable(${BINARY_NAME} WIN32
+  "audio_capture.cpp"
   "flutter_window.cpp"
   "main.cpp"
   "utils.cpp"
@@ -34,6 +35,15 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 # dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
 target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")
+
+# Now playing (Windows media session) uses C++/WinRT, which needs C++
+# exceptions and C++20 coroutines, so it is built on its own without the runner's
+# _HAS_EXCEPTIONS=0.
+add_library(djrizz_now_playing STATIC "now_playing.cpp")
+target_compile_features(djrizz_now_playing PRIVATE cxx_std_20)
+target_compile_options(djrizz_now_playing PRIVATE /EHsc /permissive- /bigobj)
+target_link_libraries(djrizz_now_playing PRIVATE "windowsapp.lib")
+target_link_libraries(${BINARY_NAME} PRIVATE djrizz_now_playing "ole32.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.

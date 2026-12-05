@@ -536,6 +536,49 @@ class RigController extends ChangeNotifier {
   void resetFixture(String id) =>
       releaseAttributes(id, FixtureAttribute.values.toSet());
 
+  // ---- Live layers (AI Busk) ----
+
+  /// Sends a look straight to the engine without touching what the manual
+  /// control pages have set. AI Busk calls this about 40 times a second
+  /// while it runs; [restoreManual] puts the manual looks back.
+  ///
+  /// When the engine gets a proper playback/effect layer, this becomes a
+  /// layer above the programmer instead.
+  void sendLive(Map<String, FixtureUpdate> updates) {
+    updates.forEach((id, u) {
+      if (entry(id) != null) engine.send(SetFixtureState(id, u));
+    });
+  }
+
+  /// Puts every fixture back to what the manual control pages set.
+  void restoreManual() {
+    for (final e in _patch) {
+      engine.send(
+        SetFixtureState(
+          e.id,
+          FixtureUpdate(clear: FixtureAttribute.values.toSet()),
+        ),
+      );
+      final m = _manual[e.id];
+      if (m != null && !m.isEmpty) _resend(e.id, m);
+    }
+  }
+
+  /// The live patch as the engine sees it (profiles and modes resolved).
+  Patch resolvedPatch() => Patch([
+    for (final e in _patch)
+      PatchedFixture(
+        id: e.id,
+        label: e.label,
+        profile: profileOf(e),
+        mode: modeOf(e),
+        universe: e.universe,
+        address: e.address,
+        invertPan: e.invertPan,
+        invertTilt: e.invertTilt,
+      ),
+  ]);
+
   void setMaster(double v) {
     master = v;
     _touchAll();
