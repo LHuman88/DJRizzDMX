@@ -125,6 +125,98 @@ class VenueZone {
       );
 }
 
+/// A named spot in the room that the show is built around: the dance
+/// floor centre, the stage, where the presenter stands, the mirror ball.
+/// Used as an aim test and calibration target, and told to AI Busk.
+///
+/// A point with a [radius] is an object in the air (a mirror ball, a
+/// presenter): a beam that passes through it stops there, so focus is set
+/// for the object rather than the wall behind it.
+class VenuePoint {
+  const VenuePoint({
+    required this.id,
+    required this.name,
+    required this.point,
+    this.radius = 0,
+  });
+
+  final String id;
+  final String name;
+  final Vec3 point;
+
+  /// Metres. Zero for a spot on a surface (floor, stage).
+  final double radius;
+
+  VenuePoint copyWith({String? name, Vec3? point, double? radius}) =>
+      VenuePoint(
+        id: id,
+        name: name ?? this.name,
+        point: point ?? this.point,
+        radius: radius ?? this.radius,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'point': point.toJson(),
+        if (radius > 0) 'radius': radius,
+      };
+
+  factory VenuePoint.fromJson(Map json) => VenuePoint(
+        id: json['id'] as String,
+        name: json['name'] as String,
+        point: Vec3.fromJson(json['point']),
+        radius: (json['radius'] as num? ?? 0).toDouble(),
+      );
+
+  /// Where these start in a box room [width] × [depth] × [height] with
+  /// the back wall [behindDj] behind the DJ: the dance floor in the middle
+  /// of the room, the stage to the DJ's left, the presenter to the DJ's
+  /// right (chest height), the mirror ball over the dance floor.
+  static List<VenuePoint> defaults({
+    required double width,
+    required double depth,
+    required double height,
+    double behindDj = 1,
+  }) {
+    final mid = math.max(1.0, depth / 2 - behindDj);
+    final w = width / 2;
+    return [
+      VenuePoint(
+          id: 'dance-floor',
+          name: 'Dance floor center',
+          point: Vec3(0, mid, 0)),
+      VenuePoint(
+          id: 'stage',
+          name: 'Stage center',
+          point: Vec3(-w / 2, math.min(2.5, mid), 0)),
+      VenuePoint(
+          id: 'presenter',
+          name: 'Presenter center',
+          point: Vec3(w / 2, math.min(2, mid), 1.3),
+          radius: 0.3),
+      VenuePoint(
+          id: 'mirror-ball',
+          name: 'Mirror ball',
+          point: Vec3(0, mid, math.max(0.5, height - 0.6)),
+          radius: 0.2),
+    ];
+  }
+}
+
+/// How far a beam travels before it lands on something: a surface, or a
+/// [VenuePoint] object (mirror ball, presenter) in its way.
+class BeamTarget {
+  const BeamTarget(this.id, this.name, this.distance);
+
+  /// A surface id, or `point:<id>` for a [VenuePoint].
+  final String id;
+  final String name;
+
+  /// Metres from the fixture's pivot.
+  final double distance;
+}
+
 /// Where a beam lands.
 class SurfaceHit {
   const SurfaceHit(this.surface, this.point, this.distance);
@@ -142,6 +234,7 @@ class Venue {
     this.name = '',
     this.surfaces = const [],
     this.zones = const [],
+    this.points = const [],
   });
 
   /// A plain box room [width] × [depth] × [height] metres. The DJ reference
@@ -153,59 +246,74 @@ class Venue {
     required double depth,
     required double height,
     double behindDj = 1,
+    List<VenuePoint>? points,
   }) {
     final x0 = -width / 2, x1 = width / 2;
     final y0 = -behindDj, y1 = depth - behindDj;
-    return Venue(name: name, surfaces: [
-      // Each surface is wound so its normal faces into the room.
-      VenueSurface(
-          id: 'floor',
-          name: 'Floor',
-          kind: SurfaceKind.floor,
-          origin: Vec3(x0, y0, 0),
-          u: Vec3(width, 0, 0),
-          v: Vec3(0, depth, 0)),
-      VenueSurface(
-          id: 'ceiling',
-          name: 'Ceiling',
-          kind: SurfaceKind.ceiling,
-          origin: Vec3(x0, y0, height),
-          u: Vec3(0, depth, 0),
-          v: Vec3(width, 0, 0)),
-      VenueSurface(
-          id: 'wall-front',
-          name: 'Front wall (facing the DJ)',
-          kind: SurfaceKind.wall,
-          origin: Vec3(x0, y1, 0),
-          u: Vec3(width, 0, 0),
-          v: Vec3(0, 0, height)),
-      VenueSurface(
-          id: 'wall-back',
-          name: 'Back wall (behind the DJ)',
-          kind: SurfaceKind.wall,
-          origin: Vec3(x0, y0, 0),
-          u: Vec3(0, 0, height),
-          v: Vec3(width, 0, 0)),
-      VenueSurface(
-          id: 'wall-left',
-          name: 'Left wall',
-          kind: SurfaceKind.wall,
-          origin: Vec3(x0, y0, 0),
-          u: Vec3(0, depth, 0),
-          v: Vec3(0, 0, height)),
-      VenueSurface(
-          id: 'wall-right',
-          name: 'Right wall',
-          kind: SurfaceKind.wall,
-          origin: Vec3(x1, y0, 0),
-          u: Vec3(0, 0, height),
-          v: Vec3(0, depth, 0)),
-    ]);
+    return Venue(
+        name: name,
+        points: points ??
+            VenuePoint.defaults(
+              width: width,
+              depth: depth,
+              height: height,
+              behindDj: behindDj,
+            ),
+        surfaces: [
+          // Each surface is wound so its normal faces into the room.
+          VenueSurface(
+              id: 'floor',
+              name: 'Floor',
+              kind: SurfaceKind.floor,
+              origin: Vec3(x0, y0, 0),
+              u: Vec3(width, 0, 0),
+              v: Vec3(0, depth, 0)),
+          VenueSurface(
+              id: 'ceiling',
+              name: 'Ceiling',
+              kind: SurfaceKind.ceiling,
+              origin: Vec3(x0, y0, height),
+              u: Vec3(0, depth, 0),
+              v: Vec3(width, 0, 0)),
+          VenueSurface(
+              id: 'wall-front',
+              name: 'Front wall (facing the DJ)',
+              kind: SurfaceKind.wall,
+              origin: Vec3(x0, y1, 0),
+              u: Vec3(width, 0, 0),
+              v: Vec3(0, 0, height)),
+          VenueSurface(
+              id: 'wall-back',
+              name: 'Back wall (behind the DJ)',
+              kind: SurfaceKind.wall,
+              origin: Vec3(x0, y0, 0),
+              u: Vec3(0, 0, height),
+              v: Vec3(width, 0, 0)),
+          VenueSurface(
+              id: 'wall-left',
+              name: 'Left wall',
+              kind: SurfaceKind.wall,
+              origin: Vec3(x0, y0, 0),
+              u: Vec3(0, depth, 0),
+              v: Vec3(0, 0, height)),
+          VenueSurface(
+              id: 'wall-right',
+              name: 'Right wall',
+              kind: SurfaceKind.wall,
+              origin: Vec3(x1, y0, 0),
+              u: Vec3(0, 0, height),
+              v: Vec3(0, depth, 0)),
+        ]);
   }
 
   final String name;
   final List<VenueSurface> surfaces;
   final List<VenueZone> zones;
+
+  /// Named spots in the room (see [VenuePoint]).
+  final List<VenuePoint> points;
+
+  VenuePoint? point(String id) => points.where((p) => p.id == id).firstOrNull;
 
   /// Width, depth and height if this venue is a box from [Venue.room].
   ({double width, double depth, double height, double behindDj})? get roomSize {
@@ -221,7 +329,8 @@ class Venue {
   }
 
   /// Named points to aim a test beam at: the centre of the floor, ceiling
-  /// and each wall, then the four upper corners of a box room. Surfaces the
+  /// and each wall, then the four upper corners of a box room, then the
+  /// venue's own [points] (ids `point:<id>`). Surfaces the
   /// venue lacks are left out, and corners need a [Venue.room] box.
   List<AimPoint> get aimTestPoints {
     final points = <AimPoint>[];
@@ -247,6 +356,9 @@ class Venue {
         AimPoint('corner-br', 'BR upper corner', Vec3(x1, y0, r.height)),
       ]);
     }
+    for (final p in this.points) {
+      points.add(AimPoint('point:${p.id}', p.name, p.point));
+    }
     return points;
   }
 
@@ -269,15 +381,39 @@ class Venue {
     return best;
   }
 
+  /// How far a ray from [from] along [dir] goes before it lands: on a
+  /// surface, or on a [VenuePoint] object with a radius that is in the way.
+  BeamTarget? throwTo(Vec3 from, Vec3 dir) {
+    final hit = raycast(from, dir);
+    BeamTarget? best = hit == null
+        ? null
+        : BeamTarget(hit.surface.id, hit.surface.name, hit.distance);
+    final d = dir.normalized;
+    for (final p in points) {
+      if (p.radius <= 0) continue;
+      final rel = p.point - from;
+      final t = rel.dot(d);
+      if (t <= 0) continue;
+      final miss = (rel - d * t).length;
+      if (miss > p.radius) continue;
+      if (best == null || t < best.distance) {
+        best = BeamTarget('point:${p.id}', p.name, t);
+      }
+    }
+    return best;
+  }
+
   Venue copyWith({
     String? name,
     List<VenueSurface>? surfaces,
     List<VenueZone>? zones,
+    List<VenuePoint>? points,
   }) =>
       Venue(
         name: name ?? this.name,
         surfaces: surfaces ?? this.surfaces,
         zones: zones ?? this.zones,
+        points: points ?? this.points,
       );
 
   Map<String, dynamic> toJson() => {
@@ -286,6 +422,7 @@ class Venue {
         'axes': 'x=right,y=forward,z=up',
         'surfaces': [for (final s in surfaces) s.toJson()],
         'zones': [for (final z in zones) z.toJson()],
+        if (points.isNotEmpty) 'points': [for (final p in points) p.toJson()],
       };
 
   factory Venue.fromJson(Map json) {
@@ -293,7 +430,7 @@ class Venue {
     if (units != 'm') {
       throw FormatException('Venue units must be metres, got "$units"');
     }
-    return Venue(
+    final venue = Venue(
       name: json['name'] as String? ?? '',
       surfaces: [
         for (final s in (json['surfaces'] as List? ?? const []))
@@ -303,7 +440,25 @@ class Venue {
         for (final z in (json['zones'] as List? ?? const []))
           VenueZone.fromJson(z as Map),
       ],
+      points: [
+        for (final p in (json['points'] as List? ?? const []))
+          VenuePoint.fromJson(p as Map),
+      ],
     );
+    // Files from before room points get the default ones.
+    if (json['points'] == null) {
+      if (venue.roomSize case final r?) {
+        return venue.copyWith(
+          points: VenuePoint.defaults(
+            width: r.width,
+            depth: r.depth,
+            height: r.height,
+            behindDj: r.behindDj,
+          ),
+        );
+      }
+    }
+    return venue;
   }
 }
 

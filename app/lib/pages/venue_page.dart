@@ -92,10 +92,19 @@ class _VenuePageState extends State<VenuePage> {
     }
   }
 
+  void _setPoint(VenuePoint p) {
+    rig.setVenue(
+      rig.venue.copyWith(
+        points: [for (final q in rig.venue.points) q.id == p.id ? p : q],
+      ),
+    );
+  }
+
   /// The buttons floating in the 3D view.
   ///
   /// The selected mover also gets [VenueMarkerKind.focus] targets, one per
-  /// aim point it can reach, that open focus calibration for that throw.
+  /// aim point it can reach (never the back wall), that open focus
+  /// calibration for that throw.
   List<VenueMarker> _markers() {
     final markers = <VenueMarker>[
       for (final a in rig.venue.aimTestPoints)
@@ -190,8 +199,15 @@ class _VenuePageState extends State<VenuePage> {
         final model = rig.focusModel(id);
         final next = plan?.remaining(model).firstOrNull?.target?.id;
         for (final a in rig.venue.aimTestPoints) {
+          // Focus never uses the back wall behind the DJ.
+          if (FocusCalibrationPlan.isBackWall(a.id)) continue;
           final aim = p.aimAt(a.point, limits: sel.limits);
-          final hit = aim == null ? null : p.hit(rig.venue, aim.pan, aim.tilt);
+          final hit = aim == null
+              ? null
+              : rig.venue.throwTo(
+                  p.position,
+                  p.beamDirection(aim.pan, aim.tilt),
+                );
           if (hit == null) continue;
           final back = p.position - a.point;
           final nudge = back.length < 1e-6
@@ -279,12 +295,68 @@ class _VenuePageState extends State<VenuePage> {
                         depth: key == 'depth' ? v : s.depth,
                         height: key == 'height' ? v : s.height,
                         behindDj: key == 'behind' ? v : s.behindDj,
+                        points: rig.venue.points,
                       ).copyWith(zones: rig.venue.zones),
                     );
                   },
                 ),
               ),
           ],
+        ),
+      const SizedBox(height: 12),
+      Text('Room points', style: text.titleSmall),
+      const SizedBox(height: 4),
+      const Text(
+        'Places the show is built around, in feet from the DJ like the room. '
+        'They appear as aim targets in the 3D view, can be used for focus '
+        'calibration, and are sent to AI Busk.',
+      ),
+      const SizedBox(height: 4),
+      for (final pt in rig.venue.points)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              SizedBox(
+                width: double.infinity,
+                child: Text(pt.name, key: Key('room-point:${pt.id}')),
+              ),
+              for (final (axis, value) in [
+                ('X', pt.point.x),
+                ('Y', pt.point.y),
+                ('Z', pt.point.z),
+              ])
+                SizedBox(
+                  width: 80,
+                  child: NumberField(
+                    key: Key('room-point:${pt.id}:$axis'),
+                    label: '$axis ($lengthUnit)',
+                    value: toFeet(value),
+                    onChanged: (ft) {
+                      final v = fromFeet(ft);
+                      final q = pt.point;
+                      _setPoint(
+                        pt.copyWith(
+                          point: Vec3(
+                            axis == 'X' ? v : q.x,
+                            axis == 'Y' ? v : q.y,
+                            axis == 'Z' ? v : q.z,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              OutlinedButton(
+                key: Key('room-point:${pt.id}:aim'),
+                onPressed: () => _aim('point:${pt.id}', pt.name, pt.point),
+                child: const Text('Aim'),
+              ),
+            ],
+          ),
         ),
       ExpansionTile(
         key: const Key('venue-brief'),

@@ -77,6 +77,16 @@ abstract final class VenueBrief {
               'max': _v(z.max),
             },
         ],
+      if (venue.points.isNotEmpty)
+        'points': [
+          for (final p in venue.points)
+            {
+              'id': p.id,
+              'name': p.name,
+              'at': _v(p.point),
+              if (p.radius > 0) 'objectRadius': _r(p.radius),
+            },
+        ],
       'aimPoints': [
         for (final a in aimPoints)
           {'id': a.id, 'label': a.label, 'at': _v(a.point)},

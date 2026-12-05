@@ -147,6 +147,31 @@ void main() {
           {'frost:Frost'});
     });
 
+    test('open-beam calibration: every gobo wheel gets a correction', () {
+      const open = OpticalState();
+      const openWide = OpticalState(zoom: 1);
+      const stat = OpticalState(elements: {'gobo:Static Gobo Wheel': 1});
+      double t2(double d, OpticalState o) =>
+          truth(d, o) + 0.03 * (o.elements['gobo:Rotating Gobo Wheel'] ?? 0);
+      FocusPoint q(double d, OpticalState o) =>
+          FocusPoint(distance: d, optics: o, focus: t2(d, o));
+      final m = FocusModel(profileKey: 'x', points: [
+        q(3, open),
+        q(11, open),
+        q(11, openWide),
+        q(3, openWide),
+        q(11, rot),
+        q(11, stat),
+      ]);
+      for (final d in [2.5, 6.0, 14.0]) {
+        for (final o in [open, rot, stat]) {
+          expect(m.predict(d, o), closeTo(t2(d, o), 1e-6), reason: '$d $o');
+        }
+      }
+      expect(m.correction('gobo:Rotating Gobo Wheel'), closeTo(0.03, 1e-6));
+      expect(m.correction('gobo:Static Gobo Wheel'), closeTo(-0.06, 1e-6));
+    });
+
     test('measuring the same setup and throw again replaces the point', () {
       var m = FocusModel(profileKey: 'x', points: [pt(5, rot)]);
       m = m.withPoint(const FocusPoint(distance: 5.05, optics: rot, focus: .5));
@@ -206,13 +231,38 @@ void main() {
       expect(
           [for (final s in plan.steps) s.id],
           containsAllInOrder([
-            'base-near',
-            'base-far',
-            'zoom-far',
-            'zoom-near',
-            'gobo-gobo:Static Gobo Wheel',
-            'prism-prism:Prism 1:1',
+            'open-near-narrow',
+            'open-far-narrow',
+            'open-far-wide',
+            'open-near-wide',
+            'gobo-far-gobo:Rotating Gobo Wheel',
+            'gobo-far-gobo:Static Gobo Wheel',
+            'prism-far-prism:Prism 1:1',
           ]));
+      // The first four have nothing in the beam.
+      for (final st in plan.steps.take(4)) {
+        expect(st.inBeam, isEmpty);
+        expect(st.optional, isFalse);
+      }
+      expect(plan.steps[2].zoom, isNot(plan.steps[0].zoom));
+    });
+
+    test('never aims at the back wall', () {
+      // Hung on the back truss facing the room: the back wall is close.
+      const back = FixturePlacement(
+        position: Vec3(0, -0.5, 3),
+        orientation: FixtureOrientation.hung(),
+      );
+      final plan =
+          FocusCalibrationPlan.build(optics, placement: back, venue: venue);
+      expect(plan.near, isNotNull);
+      for (final st in plan.steps) {
+        final t = st.target;
+        if (t == null) continue;
+        expect(FocusCalibrationPlan.isBackWall(t.id), isFalse, reason: t.id);
+        expect(t.id, isNot(startsWith('corner')));
+        expect(t.id, isNot('point:mirror-ball'));
+      }
     });
 
     test('steps complete as points are saved, in any venue', () {
@@ -232,7 +282,7 @@ void main() {
       m = m.withPoint(
           FocusPoint(distance: 10, optics: second.optics, focus: 0.35));
       expect(second.isDone(m), isTrue);
-      expect(plan.remaining(m).first.id, 'zoom-far');
+      expect(plan.remaining(m).first.id, 'open-far-wide');
     });
   });
 
@@ -370,6 +420,18 @@ void main() {
       e.tick(elapsed: Duration.zero);
       expect(e.frames[1]![focusAt], 77);
       expect(e.state.autoFocus.readings, isEmpty);
+    });
+
+    test('a beam on the mirror ball focuses on the ball, not the ceiling', () {
+      final e = engine();
+      final ball = venue.point('mirror-ball')!.point;
+      final aim = placement.aimAt(ball)!;
+      e.apply(SetFixtureState(
+          'focus-1', FixtureUpdate(pan: aim.pan, tilt: aim.tilt)));
+      e.tick(elapsed: Duration.zero);
+      final r = e.state.autoFocus.readings['focus-1']!;
+      expect(r.surface, 'point:mirror-ball');
+      expect(r.distance, closeTo(placement.position.distanceTo(ball), 1e-6));
     });
 
     test('trim nudges the model', () {

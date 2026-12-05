@@ -20,7 +20,9 @@ void main() {
     final front = surfaces.firstWhere((s) => s['id'] == 'wall-front');
     expect(front['centre'], [0.0, 11.0, 2.0]);
     expect(front['size'], [10.0, 4.0]);
-    expect((b['aimPoints'] as List).length, 10);
+    expect((b['aimPoints'] as List).length, 14);
+    expect([for (final p in b['points'] as List) p['id']],
+        ['dance-floor', 'stage', 'presenter', 'mirror-ball']);
     // Plain JSON, ready for a prompt.
     expect(() => jsonEncode(b), returnsNormally);
   });

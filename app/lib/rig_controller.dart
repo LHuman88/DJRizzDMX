@@ -960,14 +960,15 @@ class RigController extends ChangeNotifier {
     );
   }
 
-  /// How far fixture [id]'s beam travels from where its head points now
-  /// (its manual pan/tilt) to the surface it lands on, in metres. Null
-  /// without a placement, or if the beam leaves the room.
-  SurfaceHit? beamHit(String id) {
+  /// Where fixture [id]'s beam lands from where its head points now (its
+  /// manual pan/tilt): a surface, or a room object in the way such as the
+  /// mirror ball, and how far that is. Null without a placement, or if the
+  /// beam leaves the room.
+  BeamTarget? beamHit(String id) {
     final p = _placements[id];
     if (p == null) return null;
     final h = headPosition(id);
-    return p.hit(venue, h.pan, h.tilt);
+    return venue.throwTo(p.position, p.beamDirection(h.pan, h.tilt));
   }
 
   /// Stops auto focus on fixture [id] while the user focuses it by hand.
@@ -1038,7 +1039,7 @@ class RigController extends ChangeNotifier {
       distance: d,
       optics: manualOptics(id),
       focus: manualFocus(id),
-      label: label ?? hit?.surface.name ?? 'Measured',
+      label: label ?? hit?.name ?? 'Measured',
       at: DateTime.now(),
     );
     _setFocusModel(id, focusModel(id).withPoint(point));
