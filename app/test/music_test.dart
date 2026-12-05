@@ -229,6 +229,9 @@ void main() {
     );
     await busk.start();
     expect(busk.running, isTrue);
+    // The Control page names AI Busk on the fixtures it drives.
+    expect(rig.liveDrivers, ['AI Busk']);
+    expect(rig.driversOf(rig.patch.first.id), ['AI Busk']);
     expect(busk.design!.source, 'fallback');
     expect(busk.designing, isTrue);
     fake.sent.clear();
@@ -250,6 +253,7 @@ void main() {
 
     busk.stop();
     expect(busk.running, isFalse);
+    expect(rig.liveDrivers, isEmpty);
     busk.dispose();
     music.dispose();
     rig.dispose();

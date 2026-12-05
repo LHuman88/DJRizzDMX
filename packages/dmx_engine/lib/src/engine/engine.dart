@@ -8,6 +8,7 @@ import '../fixtures/render.dart';
 import '../output/sinks.dart';
 import 'commands.dart';
 import 'frame_clock.dart';
+import 'output_layers.dart';
 
 /// The DMX engine: owns the show state, renders full frames at a fixed rate
 /// and pushes them to every output, whether or not anything changed.
@@ -98,6 +99,11 @@ class DmxEngine {
       }
     }
   }
+
+  /// The layers (effects, group masters, flash, strobe) changing each
+  /// fixture's output on top of the programmer.
+  Map<String, List<FixtureLayer>> get layers =>
+      fixtureLayers(state, busk: busk.state);
 
   /// Applies a command from the UI (or any other input).
   void apply(EngineCommand command) {

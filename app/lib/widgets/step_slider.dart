@@ -7,6 +7,11 @@ import 'package:material_ui/material_ui.dart';
 ///
 /// [id] keys the parts for tests: the slider is `Key(id)`, the arrows are
 /// `Key('$id:-')` and `Key('$id:+')`.
+///
+/// [live], when given, is the value actually going out. It shows as a tick
+/// on the track; when [driven] (another source is in charge) the track
+/// also fills to it in [liveColor], so you can watch the output move while
+/// the thumb stays where you set it.
 class StepSlider extends StatelessWidget {
   const StepSlider({
     super.key,
@@ -18,7 +23,12 @@ class StepSlider extends StatelessWidget {
     required this.step,
     this.divisions,
     this.label,
+    this.live,
+    this.driven = false,
   });
+
+  /// Colour of the live-output marker.
+  static const liveColor = Color(0xFFFFB300);
 
   final String id;
   final double value;
@@ -29,6 +39,12 @@ class StepSlider extends StatelessWidget {
   final double step;
   final int? divisions;
   final String? label;
+
+  /// The value going out now, in the same units as [value].
+  final double? live;
+
+  /// True when something other than this control is setting the output.
+  final bool driven;
 
   /// Null disables the slider and its arrows.
   final ValueChanged<double>? onChanged;
@@ -52,17 +68,7 @@ class StepSlider extends StatelessWidget {
           tooltip: 'Down one',
           onPressed: nudge(-step),
         ),
-        Expanded(
-          child: Slider(
-            key: Key(id),
-            value: v,
-            min: min,
-            max: max,
-            divisions: divisions,
-            label: label,
-            onChanged: onChanged,
-          ),
-        ),
+        Expanded(child: _slider(context, v)),
         StepButton(
           key: Key('$id:+'),
           icon: Icons.chevron_right,
@@ -70,6 +76,128 @@ class StepSlider extends StatelessWidget {
           onPressed: nudge(step),
         ),
       ],
+    );
+  }
+}
+
+extension on StepSlider {
+  Widget _slider(BuildContext context, double v) {
+    final slider = Slider(
+      key: Key(id),
+      value: v,
+      min: min,
+      max: max,
+      divisions: divisions,
+      label: label,
+      onChanged: onChanged,
+    );
+    final l = live;
+    if (l == null || max <= min) return slider;
+    final theme = SliderTheme.of(context);
+    return SliderTheme(
+      data: theme.copyWith(
+        trackShape: LiveTrackShape(
+          inner: theme.trackShape ?? const RoundedRectSliderTrackShape(),
+          live: ((l - min) / (max - min)).clamp(0.0, 1.0),
+          driven: driven,
+          color: StepSlider.liveColor,
+        ),
+      ),
+      child: KeyedSubtree(key: Key('$id:live'), child: slider),
+    );
+  }
+}
+
+/// Paints [inner] and then the live-output marker at [live] (0–1 along the
+/// track): a tick, plus a fill from the start of the track when [driven].
+class LiveTrackShape extends SliderTrackShape {
+  const LiveTrackShape({
+    required this.inner,
+    required this.live,
+    required this.color,
+    this.driven = false,
+  });
+
+  final SliderTrackShape inner;
+  final double live;
+  final Color color;
+  final bool driven;
+
+  @override
+  bool get isRounded => inner.isRounded;
+
+  @override
+  Rect getPreferredRect({
+    required RenderBox parentBox,
+    Offset offset = Offset.zero,
+    required SliderThemeData sliderTheme,
+    bool isEnabled = false,
+    bool isDiscrete = false,
+  }) => inner.getPreferredRect(
+    parentBox: parentBox,
+    offset: offset,
+    sliderTheme: sliderTheme,
+    isEnabled: isEnabled,
+    isDiscrete: isDiscrete,
+  );
+
+  @override
+  void paint(
+    PaintingContext context,
+    Offset offset, {
+    required RenderBox parentBox,
+    required SliderThemeData sliderTheme,
+    required Animation<double> enableAnimation,
+    required Offset thumbCenter,
+    Offset? secondaryOffset,
+    bool isEnabled = false,
+    bool isDiscrete = false,
+    required TextDirection textDirection,
+  }) {
+    inner.paint(
+      context,
+      offset,
+      parentBox: parentBox,
+      sliderTheme: sliderTheme,
+      enableAnimation: enableAnimation,
+      thumbCenter: thumbCenter,
+      secondaryOffset: secondaryOffset,
+      isEnabled: isEnabled,
+      isDiscrete: isDiscrete,
+      textDirection: textDirection,
+    );
+    final track = getPreferredRect(
+      parentBox: parentBox,
+      offset: offset,
+      sliderTheme: sliderTheme,
+      isEnabled: isEnabled,
+      isDiscrete: isDiscrete,
+    );
+    final t = textDirection == TextDirection.rtl ? 1 - live : live;
+    final x = track.left + track.width * t;
+    final canvas = context.canvas;
+    if (driven) {
+      final fill = Rect.fromLTRB(
+        textDirection == TextDirection.rtl ? x : track.left,
+        track.top,
+        textDirection == TextDirection.rtl ? track.right : x,
+        track.bottom,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(fill, Radius.circular(track.height / 2)),
+        Paint()..color = color.withValues(alpha: 0.55),
+      );
+    }
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(
+          center: Offset(x, track.center.dy),
+          width: 4,
+          height: track.height + 12,
+        ),
+        const Radius.circular(2),
+      ),
+      Paint()..color = driven ? color : color.withValues(alpha: 0.8),
     );
   }
 }

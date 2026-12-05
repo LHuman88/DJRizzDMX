@@ -41,6 +41,7 @@ class FakeConnection implements EngineConnection {
         meanLateMicros: 0,
         maxLateMicros: 0,
         skipped: 0,
+        layers: engine.layers,
       ),
     );
   }

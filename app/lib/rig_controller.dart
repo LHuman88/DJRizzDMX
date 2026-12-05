@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:dmx_engine/dmx_engine.dart';
 import 'package:material_ui/material_ui.dart';
@@ -106,13 +107,19 @@ class RigController extends ChangeNotifier {
     FixtureLibrary? library,
     List<FixturePatchEntry>? patch,
     this.universes = const [1, 2],
-  }) : library = library ?? FixtureLibrary.builtin() {
+    DateTime Function()? clock,
+  }) : library = library ?? FixtureLibrary.builtin(),
+       _now = clock ?? DateTime.now {
     validator = PatchValidator(this.library, universes: universes);
     _patch = List.of(patch ?? demoRig.fixtures);
     engine.send(SetPatch(_patch));
     _sub = engine.snapshots.listen((s) {
       snapshot = s;
+      _expected.clear();
+      _trackLive(s);
+      _fromSnapshot = true;
       notifyListeners();
+      _fromSnapshot = false;
     });
   }
 
@@ -201,6 +208,221 @@ class RigController extends ChangeNotifier {
 
   ManualState manual(String id) => _manual.putIfAbsent(id, ManualState.new);
 
+  /// [manual] for a change: also notes the time, so the live feedback
+  /// doesn't take the engine catching up for another source.
+  ManualState _edit(String id) {
+    _touched[id] = _now();
+    return manual(id);
+  }
+
+  void _touchAll() {
+    final now = _now();
+    for (final e in _patch) {
+      _touched[e.id] = now;
+    }
+  }
+
+  // ---- Live output feedback ----
+
+  final DateTime Function() _now;
+  bool _fromSnapshot = false;
+
+  /// When each fixture's manual settings last changed.
+  final Map<String, DateTime> _touched = {};
+
+  /// When the output last differed from the manual settings, per fixture
+  /// and channel offset.
+  final Map<String, Map<int, DateTime>> _differs = {};
+
+  /// What each fixture would put out from its manual settings alone,
+  /// rendered on demand and dropped on every change.
+  final Map<String, Uint8List> _expected = {};
+
+  /// Sources outside the control pages that send looks straight to the
+  /// engine (AI Busk), by name, with the fixtures they drive (null: all).
+  final Map<String, Set<String>?> _liveDrivers = {};
+
+  /// How long after a manual change the engine gets to catch up before a
+  /// difference counts as another source.
+  static const catchUp = Duration(milliseconds: 400);
+
+  /// How long a channel stays marked as driven after the output last
+  /// differed, so strobes and waves crossing the set value don't flicker.
+  static const hold = Duration(milliseconds: 1200);
+
+  @override
+  void notifyListeners() {
+    if (!_fromSnapshot) _expected.clear();
+    super.notifyListeners();
+  }
+
+  /// [e] as the renderer sees it.
+  PatchedFixture resolved(FixturePatchEntry e) => PatchedFixture(
+    id: e.id,
+    label: e.label,
+    profile: profileOf(e),
+    mode: modeOf(e),
+    universe: e.universe,
+    address: e.address,
+    invertPan: e.invertPan,
+    invertTilt: e.invertTilt,
+    limits: e.limits,
+  );
+
+  /// The bytes [e] would send from its manual settings alone (grand master
+  /// and blackout included), one per channel of its mode.
+  Uint8List expectedFrame(FixturePatchEntry e) {
+    return _expected.putIfAbsent(e.id, () {
+      final f = resolved(e);
+      final frame = Uint8List(512);
+      final m = _manual[e.id];
+      Renderer.renderFixture(
+        f,
+        FixtureState(
+          intensity: m?.intensity,
+          color: m?.color,
+          pan: m?.pan,
+          tilt: m?.tilt,
+          channels: m == null ? null : Map.of(m.raw),
+          fine: m == null ? null : Map.of(m.fine),
+        ),
+        blackout ? 0 : master,
+        frame,
+      );
+      return Uint8List.sublistView(
+        frame,
+        e.address - 1,
+        e.address - 1 + f.mode.channelCount,
+      );
+    });
+  }
+
+  /// The DMX value [e]'s manual settings put at [offset].
+  int? expectedValue(FixturePatchEntry e, int offset) {
+    final f = expectedFrame(e);
+    return offset >= 0 && offset < f.length ? f[offset] : null;
+  }
+
+  /// Offsets of [channel]'s coarse and fine bytes in [e]'s mode.
+  ({int coarse, int? fine})? channelOffsets(
+    FixturePatchEntry e,
+    String channel,
+  ) {
+    int? coarse, fine;
+    for (final (i, slot) in modeOf(e).slots.indexed) {
+      if (slot?.channel.key != channel) continue;
+      if (slot!.byte == 0) coarse = i;
+      if (slot.byte == 1) fine = i;
+    }
+    return coarse == null ? null : (coarse: coarse, fine: fine);
+  }
+
+  /// [channel]'s value going out now, 0–1, fine byte included.
+  double? liveFraction(FixturePatchEntry e, String channel) {
+    final o = channelOffsets(e, channel);
+    if (o == null) return null;
+    final c = liveValue(e, o.coarse);
+    if (c == null) return null;
+    final fine = o.fine;
+    if (fine == null) return c / 255;
+    return ((c << 8) | (liveValue(e, fine) ?? 0)) / 65535;
+  }
+
+  /// [e]'s live pan and tilt in programmer units (0–1, before invert), or
+  /// null without a snapshot or pan/tilt channels.
+  ({double pan, double tilt})? livePanTilt(FixturePatchEntry e) {
+    String? key(ChannelRole r) =>
+        profileOf(e).channels.values.where((c) => c.role == r).firstOrNull?.key;
+    final pk = key(ChannelRole.pan), tk = key(ChannelRole.tilt);
+    final p = pk == null ? null : liveFraction(e, pk);
+    final t = tk == null ? null : liveFraction(e, tk);
+    if (p == null || t == null) return null;
+    return (pan: e.invertPan ? 1 - p : p, tilt: e.invertTilt ? 1 - t : t);
+  }
+
+  /// True when something other than the control pages has recently been
+  /// changing the output at any of [offsets] from [e]'s start address.
+  bool isDriven(FixturePatchEntry e, Iterable<int> offsets) {
+    final d = _differs[e.id];
+    if (d == null) return false;
+    final now = _now();
+    for (final o in offsets) {
+      final t = d[o];
+      if (t != null && now.difference(t) < hold) return true;
+    }
+    return false;
+  }
+
+  /// Names what is driving fixture [id]: effects, group masters, busk
+  /// flash and strobe that change one of [changes] (all when null), and
+  /// any live driver such as AI Busk.
+  List<String> driversOf(String id, {Set<EffectAttribute>? changes}) {
+    final names = <String>[];
+    for (final l in snapshot?.layers[id] ?? const <FixtureLayer>[]) {
+      if (changes != null && !changes.contains(l.changes)) continue;
+      names.add(_layerName(l));
+    }
+    _liveDrivers.forEach((name, ids) {
+      if (ids == null || ids.contains(id)) names.add(name);
+    });
+    return names.toSet().toList();
+  }
+
+  String _layerName(FixtureLayer l) {
+    final id = l.id ?? '';
+    switch (l.kind) {
+      case LayerKind.effect:
+        if (_running[id] case final r?) {
+          final g = group(r.groupId);
+          return g == null ? r.name : '${r.name} · ${g.name}';
+        }
+        return id.startsWith('busk:') ? 'Busk effect' : 'Effect';
+      case LayerKind.groupMaster:
+        if (id.startsWith('busk:')) return 'Busk master';
+        final g = group(id);
+        return g == null ? 'Group master' : '${g.name} master';
+      case LayerKind.flash:
+        return 'Busk flash';
+      case LayerKind.strobe:
+        return 'Busk strobe';
+    }
+  }
+
+  /// Marks a source outside the control pages, such as AI Busk, as driving
+  /// [fixtureIds] (every fixture when null). Its name shows on the controls
+  /// whose output it changes. Clear it with [clearLiveDriver].
+  void setLiveDriver(String name, [Iterable<String>? fixtureIds]) {
+    _liveDrivers[name] = fixtureIds?.toSet();
+    notifyListeners();
+  }
+
+  void clearLiveDriver(String name) {
+    if (_liveDrivers.remove(name) != null) notifyListeners();
+  }
+
+  /// Names of the live drivers running now.
+  Iterable<String> get liveDrivers => _liveDrivers.keys;
+
+  /// Compares the snapshot with what the manual settings would send and
+  /// notes every channel where they differ.
+  void _trackLive(EngineSnapshot s) {
+    final now = _now();
+    for (final e in _patch) {
+      final touched = _touched[e.id];
+      if (touched != null && now.difference(touched) < catchUp) continue;
+      final frame = s.frames[e.universe];
+      if (frame == null) continue;
+      final want = expectedFrame(e);
+      for (var i = 0; i < want.length; i++) {
+        final at = e.address - 1 + i;
+        if (at >= frame.length) break;
+        if (frame[at] != want[i]) {
+          (_differs[e.id] ??= {})[i] = now;
+        }
+      }
+    }
+  }
+
   /// The DMX value going out right now at [offset] from [e]'s start
   /// address, from the latest snapshot.
   int? liveValue(FixturePatchEntry e, int offset) {
@@ -223,6 +445,8 @@ class RigController extends ChangeNotifier {
             entries[i].toJson().toString() != _patch[i].toJson().toString(),
         ].any((c) => c);
     _patch = List.of(entries);
+    _touchAll();
+    _differs.removeWhere((id, _) => entry(id) == null);
     _manual.removeWhere((id, _) => entry(id) == null);
     _placements.removeWhere((id, _) => entry(id) == null);
     final ids = [for (final e in _patch) e.id];
@@ -259,7 +483,7 @@ class RigController extends ChangeNotifier {
   }
 
   void setIntensity(String id, double v) {
-    manual(id).intensity = v;
+    _edit(id).intensity = v;
     engine.send(SetFixtureState(id, FixtureUpdate(intensity: v)));
     notifyListeners();
   }
@@ -373,7 +597,7 @@ class RigController extends ChangeNotifier {
   void setPanTilt(String id, double pan, double tilt) {
     final limits = entry(id)?.limits ?? PanTiltLimits.none;
     (pan: pan, tilt: tilt) = limits.clamp(pan, tilt);
-    manual(id)
+    _edit(id)
       ..pan = pan
       ..tilt = tilt;
     engine.send(SetFixtureState(id, FixtureUpdate(pan: pan, tilt: tilt)));
@@ -383,7 +607,7 @@ class RigController extends ChangeNotifier {
   /// Sets an RGB colour and hands the [emitters] back to it (clearing any
   /// per-emitter values).
   void setColor(String id, Rgb color, {Iterable<String> emitters = const []}) {
-    final m = manual(id)..color = color;
+    final m = _edit(id)..color = color;
     for (final k in emitters) {
       m.raw.remove(k);
       m.fine.remove(k);
@@ -399,7 +623,7 @@ class RigController extends ChangeNotifier {
 
   /// Sets a channel's raw DMX value (and fine byte for 16-bit channels).
   void setRaw(String id, String channel, int value, {int? fine}) {
-    final m = manual(id);
+    final m = _edit(id);
     m.raw[channel] = value;
     if (fine != null) {
       m.fine[channel] = fine;
@@ -420,7 +644,7 @@ class RigController extends ChangeNotifier {
 
   /// Returns [channels] to their defaults.
   void releaseChannels(String id, Iterable<String> channels) {
-    final m = manual(id);
+    final m = _edit(id);
     for (final c in channels) {
       m.raw.remove(c);
       m.fine.remove(c);
@@ -432,7 +656,7 @@ class RigController extends ChangeNotifier {
   }
 
   void releaseAttributes(String id, Set<FixtureAttribute> attributes) {
-    final m = manual(id);
+    final m = _edit(id);
     for (final a in attributes) {
       switch (a) {
         case FixtureAttribute.intensity:
@@ -501,12 +725,14 @@ class RigController extends ChangeNotifier {
 
   void setMaster(double v) {
     master = v;
+    _touchAll();
     engine.send(SetGrandMaster(v));
     notifyListeners();
   }
 
   void setBlackout(bool on) {
     blackout = on;
+    _touchAll();
     engine.send(SetBlackout(on));
     notifyListeners();
   }
@@ -723,7 +949,7 @@ class RigController extends ChangeNotifier {
 
   void setGroupIntensity(String groupId, double v) {
     for (final e in _members(groupId)) {
-      manual(e.id).intensity = v;
+      _edit(e.id).intensity = v;
       engine.send(SetFixtureState(e.id, FixtureUpdate(intensity: v)));
     }
     notifyListeners();
@@ -1041,6 +1267,7 @@ class RigController extends ChangeNotifier {
   void recallScene(String id) {
     final scene = _scenes.where((s) => s.id == id).firstOrNull;
     if (scene == null) return;
+    _touchAll();
     for (final e in _patch) {
       _manual.remove(e.id);
       engine.send(
@@ -1063,7 +1290,7 @@ class RigController extends ChangeNotifier {
       if (pan != null && tilt != null) {
         (pan: pan, tilt: tilt) = e.limits.clamp(pan, tilt);
       }
-      final m = manual(e.id)
+      final m = _edit(e.id)
         ..intensity = look.intensity
         ..color = look.color
         ..pan = pan
@@ -1111,6 +1338,8 @@ class RigController extends ChangeNotifier {
     }
     _manual.clear();
     _patch = List.of(event.patch);
+    _touchAll();
+    _differs.clear();
     engine.send(SetPatch(_patch));
     eventId = event.id;
     eventName = event.name;
