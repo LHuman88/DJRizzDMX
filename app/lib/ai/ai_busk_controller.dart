@@ -112,6 +112,10 @@ class AiBuskController extends ChangeNotifier {
     status = song == null ? 'Playing the built-in looks' : 'Playing: $song';
     _lastTick = _clock.elapsed;
     _ticker = Timer.periodic(const Duration(milliseconds: 25), (_) => _tick());
+    // The Control page names AI Busk on the channels it changes.
+    rig.setLiveDriver('AI Busk', {
+      for (final g in busRig!.groups) ...g.fixtureIds,
+    });
     notifyListeners();
   }
 
@@ -146,6 +150,7 @@ class AiBuskController extends ChangeNotifier {
     _ticker?.cancel();
     _ticker = null;
     rig.restoreManual();
+    rig.clearLiveDriver('AI Busk');
     status = 'Off';
     notifyListeners();
   }
