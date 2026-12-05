@@ -3,6 +3,8 @@ import '../effects/effect.dart';
 import '../effects/effect_layer.dart';
 import '../fixtures/limits.dart';
 import '../fixtures/render.dart';
+import '../focus/auto_focus.dart';
+import '../venue/venue.dart';
 
 /// Messages that change engine state. Plain immutable objects, so they can
 /// be sent to the engine isolate.
@@ -243,4 +245,12 @@ class SetGroupMaster extends EngineCommand {
 class SetBusk extends EngineCommand {
   const SetBusk(this.busk);
   final BuskState busk;
+}
+
+/// Replaces the auto focus setup: the venue and, per fixture id, its
+/// placement and focus model. Fixtures left out keep their own focus.
+class SetAutoFocus extends EngineCommand {
+  const SetAutoFocus(this.venue, this.fixtures);
+  final Venue venue;
+  final Map<String, AutoFocusFixture> fixtures;
 }
