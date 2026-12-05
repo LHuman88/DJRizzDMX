@@ -1,0 +1,118 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:dmx_engine/dmx_engine.dart';
+import 'package:material_ui/material_ui.dart';
+
+/// Settings that belong to this computer rather than to an event: the
+/// Claude API key, the Spotify app and sign-in, audio input, and the AI
+/// Busk biases. Saved as JSON in the app's private settings folder (not in
+/// the Events folder, which is shared on iPad).
+class AppSettings extends ChangeNotifier {
+  AppSettings({this.file});
+
+  /// Null keeps settings in memory only (tests).
+  final File? file;
+
+  String claudeApiKey = '';
+
+  /// `low` (fast) or `medium` (more thought).
+  String claudeEffort = 'low';
+  String spotifyClientId = '';
+  String spotifyRefreshToken = '';
+
+  /// `off`, `input` or `loopback`, and the device id ('' = default).
+  String audioKind = 'off';
+  String audioDeviceId = '';
+
+  /// Shifts the beat grid earlier, to cover audio and fixture latency.
+  double latencyMs = 60;
+  BuskBiases biases = const BuskBiases();
+
+  /// Design the next song in the Spotify queue ahead of time.
+  bool lookAhead = true;
+
+  /// Uses ANTHROPIC_API_KEY from the environment when no key is saved.
+  String get effectiveClaudeKey {
+    if (claudeApiKey.isNotEmpty) return claudeApiKey;
+    try {
+      return Platform.environment['ANTHROPIC_API_KEY'] ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  Map<String, dynamic> toJson() => {
+    'claudeApiKey': claudeApiKey,
+    'claudeEffort': claudeEffort,
+    'spotifyClientId': spotifyClientId,
+    'spotifyRefreshToken': spotifyRefreshToken,
+    'audioKind': audioKind,
+    'audioDeviceId': audioDeviceId,
+    'latencyMs': latencyMs,
+    'biases': biases.toJson(),
+    'lookAhead': lookAhead,
+  };
+
+  void _fromJson(Map j) {
+    claudeApiKey = (j['claudeApiKey'] as String?) ?? '';
+    claudeEffort = (j['claudeEffort'] as String?) ?? 'low';
+    spotifyClientId = (j['spotifyClientId'] as String?) ?? '';
+    spotifyRefreshToken = (j['spotifyRefreshToken'] as String?) ?? '';
+    audioKind = (j['audioKind'] as String?) ?? 'off';
+    audioDeviceId = (j['audioDeviceId'] as String?) ?? '';
+    latencyMs = ((j['latencyMs'] as num?) ?? 60).toDouble().clamp(0, 300);
+    if (j['biases'] is Map) biases = BuskBiases.fromJson(j['biases'] as Map);
+    lookAhead = (j['lookAhead'] as bool?) ?? true;
+  }
+
+  Future<void> load() async {
+    final f = file;
+    if (f == null || !await f.exists()) return;
+    try {
+      final j = jsonDecode(await f.readAsString());
+      if (j is Map) _fromJson(j);
+    } catch (_) {
+      // A damaged settings file just means defaults.
+    }
+    notifyListeners();
+  }
+
+  /// Applies [change] and saves.
+  Future<void> update(void Function(AppSettings s) change) async {
+    change(this);
+    notifyListeners();
+    await save();
+  }
+
+  Future<void> save() async {
+    final f = file;
+    if (f == null) return;
+    try {
+      await f.parent.create(recursive: true);
+      final tmp = File('${f.path}.tmp');
+      await tmp.writeAsString(
+        const JsonEncoder.withIndent('  ').convert(toJson()),
+      );
+      await tmp.rename(f.path);
+    } catch (_) {
+      // Settings are a convenience; never crash the show over them.
+    }
+  }
+}
+
+/// The app's private settings folder.
+Directory settingsDirectory() {
+  final sep = Platform.pathSeparator;
+  if (Platform.isWindows) {
+    final base =
+        Platform.environment['APPDATA'] ??
+        Platform.environment['USERPROFILE'] ??
+        '.';
+    return Directory('$base${sep}DJRizzDMX');
+  }
+  final home = Platform.environment['HOME'] ?? '.';
+  return Directory(
+    '$home${sep}Library${sep}Application Support${sep}DJRizzDMX',
+  );
+}

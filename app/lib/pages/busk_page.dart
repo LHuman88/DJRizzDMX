@@ -99,7 +99,13 @@ class _TempoBar extends StatelessWidget {
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
-                Text('BPM · tap', style: theme.textTheme.labelSmall),
+                Text(
+                  busk.audioTempo ? 'BPM · audio' : 'BPM · tap',
+                  key: const Key('busk-tempo-source'),
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: busk.audioTempo ? Colors.greenAccent : null,
+                  ),
+                ),
               ],
             ),
           ),

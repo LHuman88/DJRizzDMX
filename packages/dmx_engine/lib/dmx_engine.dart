@@ -1,12 +1,21 @@
 /// DJRizzDMX engine: DMX frame loop, Art-Net and sACN output, fixture
-/// profiles and rendering, event files and the venue model. Pure Dart; no Flutter dependency.
+/// profiles and rendering, event files and the venue model, beat tracking
+/// and AI Busk. Pure Dart; no Flutter dependency.
 library;
 
+export 'src/ai/busk_ai.dart';
+export 'src/ai/busk_design.dart';
+export 'src/ai/busk_player.dart';
+export 'src/ai/busk_rig.dart';
 export 'src/busk/busk.dart';
 export 'src/effects/effect.dart';
 export 'src/effects/effect_layer.dart';
 export 'src/effects/effect_library.dart';
 export 'src/engine/commands.dart';
+export 'src/music/beat_tracker.dart';
+export 'src/music/now_playing.dart';
+export 'src/music/spotify.dart';
+export 'src/net/http_transport.dart';
 export 'src/engine/engine.dart';
 export 'src/engine/engine_host.dart';
 export 'src/engine/frame_clock.dart';
