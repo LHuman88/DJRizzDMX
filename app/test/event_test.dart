@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:dmx_engine/dmx_engine.dart';
 import 'package:djrizzdmx/event_session.dart';
@@ -164,6 +165,75 @@ void main() {
     expect(hit.point.distanceTo(target), lessThan(1e-6));
     rig.dispose();
   });
+
+  for (final truth in const [
+    FixturePlacement(
+      position: Vec3(-2, 0.5, 2.8),
+      orientation: FixtureOrientation.hung(30),
+      panZero: 0.37,
+      tiltZero: 0.55,
+      panRangeDeg: 540,
+      panReversed: true,
+    ),
+    FixturePlacement(
+      position: Vec3(1.5, -0.5, 1.2),
+      orientation: FixtureOrientation.upright(-20),
+      panZero: 0.62,
+      tiltZero: 0.47,
+      panRangeDeg: 540,
+      tiltReversed: true,
+    ),
+  ]) {
+    test(
+      'three-pose calibration recovers a ${truth.orientation.roll == 180 ? 'hung' : 'upright'} fixture',
+      () {
+        final rig = RigController(FakeConnection());
+        const id = 'focus-1';
+        // Start from the defaults, as a user would.
+        rig.setPlacement(
+          id,
+          FixturePlacement(
+            position: truth.position,
+            orientation: truth.orientation,
+          ),
+        );
+        Vec3 level(double yawDeg) {
+          final r = yawDeg * 3.141592653589793 / 180;
+          return truth.position + Vec3(math.sin(r), math.cos(r), 0) * 5;
+        }
+
+        // 1. Beam straight out of the base.
+        rig.setPanTilt(id, 0.5, truth.tiltZero);
+        rig.calibrateBaseAxis(id);
+        // 2. Level, out the front (however the user gets the head there).
+        final front = truth.aimAt(level(truth.orientation.yaw))!;
+        rig.setPanTilt(id, front.pan, front.tilt);
+        rig.calibrateFront(id);
+        // 3. Level, a quarter turn clockwise.
+        final cw = truth.aimAt(level(truth.orientation.yaw + 90), from: front)!;
+        rig.setPanTilt(id, cw.pan, cw.tilt);
+        rig.calibrateClockwise(id);
+
+        final cal = rig.placement(id)!;
+        for (final target in const [
+          Vec3(0, 8, 0),
+          Vec3(-4, 6, 2),
+          Vec3(4, 3, 0.5),
+          Vec3(0, -1, 3),
+        ]) {
+          final aim = cal.aimAt(target)!;
+          expect(
+            truth
+                .beamDirection(aim.pan, aim.tilt)
+                .dot((target - truth.position).normalized),
+            closeTo(1, 1e-6),
+            reason: 'aiming at $target',
+          );
+        }
+        rig.dispose();
+      },
+    );
+  }
 
   for (final width in [1400.0, 820.0]) {
     testWidgets('venue page: place a fixture and aim it at $width wide', (

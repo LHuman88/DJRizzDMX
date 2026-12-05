@@ -75,9 +75,40 @@ class VenuePage extends StatelessWidget {
       const SizedBox(height: 4),
       const Text(
         'Position is the point where pan and tilt cross. Heading is the way '
-        'the fixture\'s front faces (0 = into the room, 90 = DJ\'s right). '
-        'Pan zero and tilt zero are the values where the beam points along '
-        'the heading and straight out of the base.',
+        'the fixture\'s front (display side) faces: 0 = into the room, '
+        '90 = DJ\'s right, 180 = towards the DJ. Pan zero and tilt zero are '
+        'the pan and tilt (in degrees, as on the Control page) where the head '
+        'faces the front and the beam points straight out of the base.',
+      ),
+      const ExpansionTile(
+        key: Key('calibrate-help'),
+        tilePadding: EdgeInsets.zero,
+        title: Text('How to calibrate a mover'),
+        childrenPadding: EdgeInsets.only(bottom: 8),
+        expandedCrossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Do this once per mover, with the head on the Control page and '
+            'this page side by side (or switching between them).\n'
+            '1. Enter position, heading and mounting (Upright or Hung). Make '
+            'sure pan range matches the fixture\'s menu (540° or 630°).\n'
+            '2. On the Control page, move the beam so it points straight out '
+            'of the base: straight up if upright, straight down if hung. '
+            'Press "1. Beam out of base".\n'
+            '3. Tilt and pan so the beam is level and points straight out of '
+            'the fixture\'s front, the way the heading says. Press '
+            '"2. Level, out the front".\n'
+            '4. Keep it level and pan it a quarter turn clockwise seen from '
+            'above (for heading 0, towards the DJ\'s right). Press '
+            '"3. Level, 90° clockwise".\n'
+            '5. Press "Check: point along heading", then try an aim test. '
+            'Small misses mean the position or height is off; a miss that '
+            'grows the further the beam turns means the pan or tilt range '
+            'is wrong.\n'
+            'Changing Invert pan/tilt on the Patch page afterwards undoes '
+            'steps 3 and 4, so redo them.',
+          ),
+        ],
       ),
       for (final e in rig.patch) _PlacementCard(rig: rig, entry: e),
     ];
@@ -289,17 +320,27 @@ class _PlacementCard extends StatelessWidget {
                   runSpacing: 8,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
+                    // Degrees from the start of travel, the same numbers
+                    // the Control page shows under the pan/tilt pad.
                     num(
                       'panZero',
-                      'Pan zero (0–1)',
-                      p.panZero,
-                      (v) => set(p.copyWith(panZero: v.clamp(0, 1))),
+                      'Pan zero (°)',
+                      p.panZero * p.panRangeDeg,
+                      (v) => set(
+                        p.copyWith(
+                          panZero: (v / p.panRangeDeg).clamp(0.0, 1.0),
+                        ),
+                      ),
                     ),
                     num(
                       'tiltZero',
-                      'Tilt zero (0–1)',
-                      p.tiltZero,
-                      (v) => set(p.copyWith(tiltZero: v.clamp(0, 1))),
+                      'Tilt zero (°)',
+                      p.tiltZero * p.tiltRangeDeg,
+                      (v) => set(
+                        p.copyWith(
+                          tiltZero: (v / p.tiltRangeDeg).clamp(0.0, 1.0),
+                        ),
+                      ),
                     ),
                     num('panRange', 'Pan range (°)', p.panRangeDeg, (v) {
                       if (v > 0) set(p.copyWith(panRangeDeg: v));
@@ -316,6 +357,35 @@ class _PlacementCard extends StatelessWidget {
                       label: const Text('Tilt reversed'),
                       selected: p.tiltReversed,
                       onSelected: (v) => set(p.copyWith(tiltReversed: v)),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    const Text('Calibrate:'),
+                    FilledButton.tonal(
+                      key: Key('cal-base:$id'),
+                      onPressed: () => rig.calibrateBaseAxis(id),
+                      child: const Text('1. Beam out of base'),
+                    ),
+                    FilledButton.tonal(
+                      key: Key('cal-front:$id'),
+                      onPressed: () => rig.calibrateFront(id),
+                      child: const Text('2. Level, out the front'),
+                    ),
+                    FilledButton.tonal(
+                      key: Key('cal-cw:$id'),
+                      onPressed: () => rig.calibrateClockwise(id),
+                      child: const Text('3. Level, 90° clockwise'),
+                    ),
+                    OutlinedButton(
+                      key: Key('check-heading:$id'),
+                      onPressed: () => rig.pointAlongHeading(id),
+                      child: const Text('Check: point along heading'),
                     ),
                   ],
                 ),

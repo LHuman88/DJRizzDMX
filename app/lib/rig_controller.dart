@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:async';
 
 import 'package:dmx_engine/dmx_engine.dart';
@@ -558,6 +559,81 @@ class RigController extends ChangeNotifier {
     if (aim == null) return false;
     setPanTilt(id, aim.pan, aim.tilt);
     return true;
+  }
+
+  /// Where fixture [id]'s head is right now in programmer units (0–1,
+  /// before invert): what the Control page shows, or the channel default
+  /// if pan/tilt hasn't been touched.
+  PanTilt headPosition(String id) {
+    final m = manual(id);
+    final e = entry(id);
+    double dflt(ChannelRole role) {
+      if (e == null) return 0.5;
+      for (final s in modeOf(e).slots) {
+        if (s != null && s.byte == 0 && s.channel.role == role) {
+          return s.channel.defaultValue / 255;
+        }
+      }
+      return 0.5;
+    }
+
+    return (
+      pan: m.pan ?? dflt(ChannelRole.pan),
+      tilt: m.tilt ?? dflt(ChannelRole.tilt),
+    );
+  }
+
+  /// Calibration step 1: the beam points straight out of the base
+  /// (straight up on an upright fixture, straight down when hung). Stores
+  /// the head's tilt as tilt zero.
+  void calibrateBaseAxis(String id) {
+    final p = _placements[id];
+    if (p == null) return;
+    setPlacement(id, p.copyWith(tiltZero: headPosition(id).tilt));
+  }
+
+  /// Calibration step 2: the beam points level, out of the fixture's front
+  /// (along its heading). Stores the head's pan as pan zero, and works out
+  /// which way tilt runs from how tilt moved since step 1.
+  void calibrateFront(String id) {
+    final p = _placements[id];
+    if (p == null) return;
+    final h = headPosition(id);
+    setPlacement(
+      id,
+      p.copyWith(
+        panZero: h.pan,
+        tiltReversed: (h.tilt - p.tiltZero).abs() < 1e-6
+            ? p.tiltReversed
+            : h.tilt < p.tiltZero,
+      ),
+    );
+  }
+
+  /// Calibration step 3: the beam points level, 90° clockwise from the
+  /// heading seen from above (heading 0: towards the DJ's right). Works out
+  /// which way pan runs, for any mounting.
+  void calibrateClockwise(String id) {
+    final p = _placements[id];
+    if (p == null) return;
+    final h = headPosition(id);
+    final yaw = (p.orientation.yaw + 90) * math.pi / 180;
+    final want = Vec3(math.sin(yaw), math.cos(yaw), 0);
+    double err(bool reversed) => -p
+        .copyWith(panReversed: reversed)
+        .beamDirection(h.pan, h.tilt)
+        .dot(want);
+    setPlacement(id, p.copyWith(panReversed: err(true) < err(false)));
+  }
+
+  /// Calibration check: points the beam level along fixture [id]'s zero
+  /// heading (tilted 90° forward from zero). If the beam goes backwards or
+  /// sideways, the zeros, heading or reversed flags need fixing.
+  void pointAlongHeading(String id) {
+    final p = _placements[id];
+    if (p == null) return;
+    final dt = 90 / p.tiltRangeDeg * (p.tiltReversed ? -1 : 1);
+    setPanTilt(id, p.panZero, (p.tiltZero + dt).clamp(0.0, 1.0));
   }
 
   // ---- Groups ----
