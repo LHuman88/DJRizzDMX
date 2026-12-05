@@ -1,0 +1,362 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:dmx_engine/dmx_engine.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../settings/app_settings.dart';
+import 'audio_input.dart';
+
+enum AudioSourceKind { off, input, loopback }
+
+/// Reads what is playing on this PC from the Windows media session
+/// ("djrizz/now_playing"). Works with Spotify's desktop app and most other
+/// players, with no sign-in. Not available on iPad or Mac.
+abstract class SystemNowPlaying {
+  Future<NowPlaying?> get();
+}
+
+class PlatformNowPlaying implements SystemNowPlaying {
+  static const _channel = MethodChannel('djrizz/now_playing');
+
+  @override
+  Future<NowPlaying?> get() async {
+    if (!Platform.isWindows) return null;
+    try {
+      return NowPlaying.fromPlatform(await _channel.invokeMethod<Map>('get'));
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+}
+
+/// Live music for the lights: beat and energy from audio input, and the
+/// current song from Windows or Spotify.
+///
+/// Other features hook in here: listen for [beats] (one [BeatEvent] per
+/// detected beat, with downbeats marked), read [state] and [beatPosition]
+/// for effects, and [onTrackChanged] for AI Busk.
+class MusicController extends ChangeNotifier {
+  MusicController({
+    required this.settings,
+    AudioInput? audio,
+    SystemNowPlaying? system,
+  }) : audio = audio ?? PlatformAudioInput(),
+       system = system ?? PlatformNowPlaying();
+
+  final AppSettings settings;
+  final AudioInput audio;
+  final SystemNowPlaying system;
+
+  BeatTracker? _tracker;
+  Timer? _audioTimer;
+  Timer? _songTimer;
+  bool _reading = false;
+  DateTime _lastRead = DateTime.now();
+
+  AudioSourceKind source = AudioSourceKind.off;
+  String? audioError;
+  MusicState state = const MusicState();
+
+  /// 0.5 (half-time), 1 or 2 (double-time), applied to the beat grid.
+  double tempoScale = 1;
+
+  final _beats = StreamController<BeatEvent>.broadcast();
+  Stream<BeatEvent> get beats => _beats.stream;
+
+  NowPlaying? nowPlaying;
+  String? songError;
+  SpotifyClient? spotify;
+  final _trackChanged = StreamController<NowPlaying>.broadcast();
+
+  /// Fires when a different song starts.
+  Stream<NowPlaying> get onTrackChanged => _trackChanged.stream;
+
+  bool get listening => source != AudioSourceKind.off && _tracker != null;
+
+  /// True when the audio tempo is confident: effects can follow it.
+  bool get isLocked => listening && state.locked;
+
+  double get bpm => state.bpm * tempoScale;
+
+  /// Beat position now: the tracker's grid, carried forward since the last
+  /// audio read and shifted earlier by the latency trim.
+  double get beatPosition {
+    if (state.bpm <= 0) return 0;
+    final since =
+        DateTime.now().difference(_lastRead).inMicroseconds / 1e6 +
+        settings.latencyMs / 1000;
+    return (state.beatPosition + since * state.bpm / 60) * tempoScale;
+  }
+
+  /// Starts the saved audio source and song watching.
+  Future<void> start() async {
+    _startSongWatch();
+    final kind = AudioSourceKind.values.firstWhere(
+      (k) => k.name == settings.audioKind,
+      orElse: () => AudioSourceKind.off,
+    );
+    if (kind != AudioSourceKind.off) {
+      await listen(kind, deviceId: settings.audioDeviceId);
+    }
+  }
+
+  Future<List<AudioDeviceInfo>> devices() => audio.devices();
+
+  /// Starts listening to [kind]. Remembered for next time.
+  Future<void> listen(AudioSourceKind kind, {String deviceId = ''}) async {
+    await stopListening(remember: false);
+    audioError = null;
+    await settings.update((s) {
+      s.audioKind = kind.name;
+      s.audioDeviceId = deviceId;
+    });
+    if (kind == AudioSourceKind.off) {
+      notifyListeners();
+      return;
+    }
+    try {
+      final rate = await audio.start(
+        id: deviceId,
+        loopback: kind == AudioSourceKind.loopback,
+      );
+      _tracker = BeatTracker(sampleRate: rate > 0 ? rate.toDouble() : 48000);
+      source = kind;
+      _lastRead = DateTime.now();
+      _audioTimer = Timer.periodic(
+        const Duration(milliseconds: 20),
+        (_) => _read(),
+      );
+    } on AudioInputException catch (e) {
+      audioError = e.message;
+      source = AudioSourceKind.off;
+    }
+    notifyListeners();
+  }
+
+  Future<void> stopListening({bool remember = true}) async {
+    _audioTimer?.cancel();
+    _audioTimer = null;
+    if (_tracker != null) await audio.stop();
+    _tracker = null;
+    source = AudioSourceKind.off;
+    state = const MusicState();
+    if (remember) {
+      await settings.update((s) => s.audioKind = 'off');
+    }
+    notifyListeners();
+  }
+
+  /// Feeds samples straight in (tests, or another audio source).
+  @visibleForTesting
+  void feed(List<double> samples) => _process(samples);
+
+  Future<void> _read() async {
+    if (_reading) return;
+    _reading = true;
+    try {
+      final chunk = await audio.read();
+      if (chunk.error != null) {
+        audioError = chunk.error;
+        await stopListening(remember: false);
+        return;
+      }
+      if (chunk.samples.isEmpty) return;
+      final t = _tracker;
+      if (t != null &&
+          chunk.sampleRate > 0 &&
+          chunk.sampleRate != t.sampleRate.round()) {
+        // The device's real rate: tempo and beat timing depend on it.
+        _tracker = BeatTracker(sampleRate: chunk.sampleRate.toDouble());
+      }
+      if (audioError != null) audioError = null;
+      _process(chunk.samples);
+    } catch (e) {
+      audioError = '$e';
+      notifyListeners();
+    } finally {
+      _reading = false;
+    }
+  }
+
+  void _process(List<double> samples) {
+    final t = _tracker ??= BeatTracker();
+    final beats = t.addSamples(samples);
+    state = t.state;
+    _lastRead = DateTime.now();
+    for (final b in beats) {
+      _beats.add(b);
+    }
+    notifyListeners();
+  }
+
+  /// Half-time (0.5), normal (1) or double-time (2).
+  void setHalfDouble(double scale) {
+    tempoScale = scale;
+    notifyListeners();
+  }
+
+  Future<void> setLatency(double ms) =>
+      settings.update((s) => s.latencyMs = ms.clamp(0, 300));
+
+  // ---- Now playing ----
+
+  void _startSongWatch() {
+    _songTimer?.cancel();
+    if (settings.spotifyClientId.isNotEmpty &&
+        settings.spotifyRefreshToken.isNotEmpty) {
+      _makeSpotify();
+    }
+    _pollSong();
+    _songTimer = Timer.periodic(const Duration(seconds: 4), (_) => _pollSong());
+  }
+
+  void _makeSpotify() {
+    spotify = SpotifyClient(
+      clientId: settings.spotifyClientId,
+      tokens: settings.spotifyRefreshToken.isEmpty
+          ? null
+          : SpotifyTokens(
+              accessToken: '',
+              refreshToken: settings.spotifyRefreshToken,
+              expiresAt: DateTime(2000),
+            ),
+      onTokens: (t) {
+        if (t.refreshToken != settings.spotifyRefreshToken) {
+          settings.update((s) => s.spotifyRefreshToken = t.refreshToken);
+        }
+      },
+    );
+  }
+
+  bool _polling = false;
+
+  Future<void> _pollSong() async {
+    if (_polling) return;
+    _polling = true;
+    try {
+      NowPlaying? fromSpotify;
+      NowPlaying? fromSystem;
+      final sp = spotify;
+      if (sp != null && sp.signedIn) {
+        try {
+          fromSpotify = await sp.nowPlaying();
+          songError = null;
+        } on SpotifyException catch (e) {
+          songError = e.message;
+        } catch (e) {
+          songError = 'Spotify: $e';
+        }
+      }
+      fromSystem = await system.get();
+      // Spotify knows the playlist and queue; Windows works with no
+      // sign-in and with any player. Use both when they agree.
+      NowPlaying? song;
+      if (fromSpotify != null && fromSystem != null) {
+        song = fromSpotify.sameTrack(fromSystem)
+            ? fromSpotify
+            : (fromSystem.playing ? fromSystem : fromSpotify);
+      } else {
+        song = fromSpotify ?? fromSystem;
+      }
+      setNowPlaying(song);
+    } finally {
+      _polling = false;
+    }
+  }
+
+  /// Sets the current song (also used by tests and manual entry).
+  void setNowPlaying(NowPlaying? song) {
+    final changed = song != null && !song.sameTrack(nowPlaying);
+    nowPlaying = song;
+    if (changed) _trackChanged.add(song);
+    notifyListeners();
+  }
+
+  /// Signs in to Spotify in the browser (desktop only) and saves the
+  /// refresh token. The Spotify app must list `http://127.0.0.1/callback`
+  /// as a redirect URI.
+  Future<void> connectSpotify() async {
+    if (Platform.isIOS) {
+      throw const SpotifyException(
+        'Connect Spotify on the PC for now; iPad sign-in is not built yet',
+      );
+    }
+    final clientId = settings.spotifyClientId.trim();
+    if (clientId.isEmpty) {
+      throw const SpotifyException('Enter your Spotify app Client ID first');
+    }
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    try {
+      final redirect = Uri.parse('http://127.0.0.1:${server.port}/callback');
+      final pkce = SpotifyPkce.generate();
+      final client = SpotifyClient(clientId: clientId);
+      final url = client.authorizeUrl(redirectUri: redirect, pkce: pkce);
+      await _openBrowser(url);
+      final req = await server
+          .firstWhere((r) => r.uri.path == '/callback')
+          .timeout(const Duration(minutes: 3));
+      final q = req.uri.queryParameters;
+      final ok = q['state'] == pkce.state && q['code'] != null;
+      req.response
+        ..statusCode = 200
+        ..headers.contentType = ContentType.html
+        ..write(
+          '<html><body style="font-family:sans-serif;background:#111;color:#eee">'
+          '<h2>${ok ? 'DJRizzDMX is connected to Spotify.' : 'Spotify sign-in failed.'}</h2>'
+          '<p>You can close this tab.</p></body></html>',
+        );
+      await req.response.close();
+      if (!ok) {
+        throw SpotifyException(
+          'Spotify sign-in was cancelled (${q['error'] ?? 'no code'})',
+        );
+      }
+      final tokens = await client.exchangeCode(
+        code: q['code']!,
+        redirectUri: redirect,
+        pkce: pkce,
+      );
+      await settings.update((s) => s.spotifyRefreshToken = tokens.refreshToken);
+      _makeSpotify();
+      spotify!.tokens = tokens;
+      songError = null;
+      unawaited(_pollSong());
+    } on TimeoutException {
+      throw const SpotifyException('Spotify sign-in timed out');
+    } finally {
+      await server.close(force: true);
+      notifyListeners();
+    }
+  }
+
+  Future<void> disconnectSpotify() async {
+    spotify = null;
+    await settings.update((s) => s.spotifyRefreshToken = '');
+    notifyListeners();
+  }
+
+  static Future<void> _openBrowser(Uri url) async {
+    final u = url.toString();
+    if (Platform.isWindows) {
+      await Process.start('rundll32', ['url.dll,FileProtocolHandler', u]);
+    } else if (Platform.isMacOS) {
+      await Process.start('open', [u]);
+    } else {
+      await Process.start('xdg-open', [u]);
+    }
+  }
+
+  @override
+  void dispose() {
+    _audioTimer?.cancel();
+    _songTimer?.cancel();
+    if (_tracker != null) audio.stop();
+    _beats.close();
+    _trackChanged.close();
+    super.dispose();
+  }
+}

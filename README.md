@@ -10,7 +10,8 @@ Lighting controller for a mobile DJ rig (ADJ Focus Hybrid, ADJ Hydro Beam X12, A
 | `packages/dmx_engine/lib/src/show`, `lib/src/venue` | Event files (`.djevent`: patch, venue, placements, output, scenes) with versioned migrations and atomic saves; venue geometry and fixture aiming. |
 | `packages/dmx_engine/lib/src/groups`, `lib/src/effects` | Fixture groups and the group effect engine (beat-clocked chases, waves, shapes, fans, group masters), shared by the Groups page, the busker screen and AI Busk. |
 | `packages/dmx_engine/fixtures` | Fixture profiles (Open Fixture Library style JSON), one file per fixture, every DMX mode. |
-| `app` | Flutter app (Windows, iPad, macOS). Runs the engine in its own isolate. |
+| `packages/dmx_engine/lib/src/music`, `lib/src/ai` | Beat tracker, Spotify now-playing client, and AI Busk (Claude design request, validation, section player). |
+| `app` | Flutter app (Windows, iPad, macOS). Runs the engine in its own isolate. Native audio capture and Windows "now playing" are in `app/windows/runner`, `app/ios/Runner/AppDelegate.swift` and `app/macos/Runner/MainFlutterWindow.swift`. |
 | `docs` | Requirements and milestone plan. |
 
 ## Try it without hardware
