@@ -58,6 +58,9 @@ void main() {
     await tester.tap(find.byKey(const Key('nav:Patch')));
     await tester.pumpAndSettle();
 
+    // The limits editor folds away to keep patch rows short.
+    await tester.tap(find.byKey(const Key('limits-open:focus-1')));
+    await tester.pumpAndSettle();
     final toggle = find.byKey(const Key('limits:focus-1'));
     await tester.ensureVisible(toggle);
     await tester.tap(toggle);
@@ -120,6 +123,9 @@ void main() {
     rig.setPanTilt('focus-1', 0.3, 0.6);
     await tester.tap(find.byKey(const Key('nav:Patch')));
     await tester.pumpAndSettle();
+    // The limits editor folds away to keep patch rows short.
+    await tester.tap(find.byKey(const Key('limits-open:focus-1')));
+    await tester.pumpAndSettle();
     final toggle = find.byKey(const Key('limits:focus-1'));
     await tester.ensureVisible(toggle);
     await tester.tap(toggle);
@@ -180,6 +186,9 @@ void main() {
     final rig = rigOf(tester);
     await tester.tap(find.byKey(const Key('nav:Patch')));
     await tester.pumpAndSettle();
+    // The limits editor folds away to keep patch rows short.
+    await tester.tap(find.byKey(const Key('limits-open:focus-1')));
+    await tester.pumpAndSettle();
     final toggle = find.byKey(const Key('limits:focus-1'));
     await tester.ensureVisible(toggle);
     await tester.tap(toggle);
@@ -191,6 +200,8 @@ void main() {
     expect(rig.sweep, isNull);
 
     await tester.tap(find.byKey(const Key('nav:Patch')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('limits-open:focus-1')));
     await tester.pumpAndSettle();
     rig.startSweep('focus-1', SweepAxis.tilt);
     await tester.pump();

@@ -943,7 +943,7 @@ class RigController extends ChangeNotifier {
     final c = calibrationOf(id);
     return c != null &&
         c.autoFocus &&
-        !c.focus.isEmpty &&
+        c.focus.isReady &&
         _placements[id] != null &&
         !_focusingByHand.contains(id);
   }
@@ -1120,7 +1120,7 @@ class RigController extends ChangeNotifier {
     for (final e in _patch) {
       final c = calibration.of(e.id, e.profileKey);
       final p = _placements[e.id];
-      if (c == null || p == null || c.focus.isEmpty) continue;
+      if (c == null || p == null || !c.focus.isReady) continue;
       fixtures[e.id] = AutoFocusFixture(
         placement: p,
         model: c.focus,

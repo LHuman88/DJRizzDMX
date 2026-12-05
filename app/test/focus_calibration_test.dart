@@ -146,23 +146,42 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('focus-cal:focus-1')), findsOneWidget);
 
-    final go = find.byKey(const Key('focus-step-go:focus-1:open-near-narrow'));
-    await tester.ensureVisible(go);
-    await tester.tap(go);
-    await tester.pumpAndSettle();
-    expect(rig.manual('focus-1').raw['Rotating Gobo Wheel'], 0);
-    expect(rig.manualOptics('focus-1').elements, isEmpty);
+    Future<void> tap(String key) async {
+      final f = find.byKey(Key(key));
+      await tester.ensureVisible(f);
+      await tester.tap(f);
+      await tester.pumpAndSettle();
+    }
 
-    final up = find.byKey(const Key('focus:focus-1:+'));
-    await tester.ensureVisible(up);
-    await tester.tap(up);
-    await tester.pump();
-    final save = find.byKey(const Key('focus-save:focus-1'));
-    await tester.ensureVisible(save);
-    await tester.tap(save);
-    await tester.pumpAndSettle();
+    // Point 1: floor, open beam, zoom narrow.
+    expect(find.text('Add point 1 (2 more needed)'), findsOneWidget);
+    await tap('focus-aim:focus-1:floor');
+    expect(rig.beamHit('focus-1')!.id, 'floor');
+    await tap('focus-beam:focus-1:open');
+    await tap('focus-beam:focus-1:narrow');
+    expect(rig.manualOptics('focus-1').elements, isEmpty);
+    await tap('focus:focus-1:+');
+    await tap('focus-save:focus-1');
     expect(rig.focusModel('focus-1').points, hasLength(1));
+    expect(rig.focusModel('focus-1').points.single.label, 'Floor center');
     expect(find.byKey(const Key('focus-point:focus-1:0')), findsOneWidget);
+    expect(find.text('Add point 2 (1 more needed)'), findsOneWidget);
+
+    // Point 2: front wall, gobo in and a prism, zoom wide.
+    await tap('focus-aim:focus-1:wall-front');
+    await tap('focus-beam:focus-1:gobo:Rotating Gobo Wheel');
+    await tap('focus-beam:focus-1:prism:Prism 1:1');
+    await tap('focus-beam:focus-1:wide');
+    expect(rig.beamHit('focus-1')!.id, 'wall-front');
+    expect(rig.manualOptics('focus-1').elements.keys.toSet(), {
+      'gobo:Rotating Gobo Wheel',
+      'prism:Prism 1:1',
+    });
+    await tap('focus-save:focus-1');
+    expect(rig.focusModel('focus-1').isReady, isTrue);
+    expect(find.text('Add a point (optional)'), findsOneWidget);
+    // The back wall is never offered.
+    expect(find.byKey(const Key('focus-aim:focus-1:wall-back')), findsNothing);
 
     // While open, focus is by hand; closing hands it back.
     await refresh(tester, fake);

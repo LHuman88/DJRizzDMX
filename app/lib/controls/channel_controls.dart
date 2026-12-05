@@ -163,7 +163,15 @@ class _ControlHeader extends StatelessWidget {
             ),
           ),
         ),
-        if (trailing != null) Text(trailing!, style: text.bodySmall),
+        if (trailing != null)
+          Flexible(
+            child: Text(
+              trailing!,
+              style: text.bodySmall,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.end,
+            ),
+          ),
         if (outText != null)
           Padding(
             padding: const EdgeInsets.only(left: 8),

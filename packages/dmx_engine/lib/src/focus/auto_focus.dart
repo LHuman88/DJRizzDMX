@@ -77,7 +77,7 @@ class AutoFocusRig {
     final setup = fixtures[fixture.id];
     if (setup == null ||
         !setup.enabled ||
-        setup.model.isEmpty ||
+        !setup.model.isReady ||
         setup.model.profileKey != fixture.profile.key) {
       readings.remove(fixture.id);
       return s;
