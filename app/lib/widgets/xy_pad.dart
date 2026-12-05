@@ -2,7 +2,9 @@ import 'package:dmx_engine/dmx_engine.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Drag to set pan (x) and tilt (y), both 0–1. With [limits], the area the
-/// head may not reach is shaded.
+/// head may not reach is shaded. [live], when given, is where the head is
+/// really pointing (pan, tilt), drawn as an amber ring; [driven] makes it
+/// bold, for when another source is moving the head.
 class XyPad extends StatelessWidget {
   const XyPad({
     super.key,
@@ -10,7 +12,12 @@ class XyPad extends StatelessWidget {
     required this.y,
     required this.onChanged,
     this.limits = PanTiltLimits.none,
+    this.live,
+    this.driven = false,
   });
+
+  final ({double pan, double tilt})? live;
+  final bool driven;
 
   final double x;
   final double y;
@@ -38,7 +45,14 @@ class XyPad extends StatelessWidget {
                 border: Border.all(color: scheme.outlineVariant),
               ),
               child: CustomPaint(
-                painter: _PadPainter(x, y, scheme.primary, limits),
+                painter: _PadPainter(
+                  x,
+                  y,
+                  scheme.primary,
+                  limits,
+                  live,
+                  driven,
+                ),
               ),
             ),
           );
@@ -49,7 +63,10 @@ class XyPad extends StatelessWidget {
 }
 
 class _PadPainter extends CustomPainter {
-  _PadPainter(this.x, this.y, this.color, this.limits);
+  _PadPainter(this.x, this.y, this.color, this.limits, this.live, this.driven);
+
+  final ({double pan, double tilt})? live;
+  final bool driven;
 
   final double x;
   final double y;
@@ -103,9 +120,34 @@ class _PadPainter extends CustomPainter {
       12,
       Paint()..color = color,
     );
+    if (live case final l?) {
+      final at = Offset(l.pan * size.width, (1 - l.tilt) * size.height);
+      const amber = Color(0xFFFFB300);
+      if (driven) {
+        canvas.drawLine(
+          Offset(x * size.width, (1 - y) * size.height),
+          at,
+          Paint()
+            ..color = amber.withValues(alpha: 0.4)
+            ..strokeWidth = 1.5,
+        );
+      }
+      canvas.drawCircle(
+        at,
+        driven ? 9 : 7,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = driven ? 3 : 2
+          ..color = driven ? amber : amber.withValues(alpha: 0.7),
+      );
+    }
   }
 
   @override
   bool shouldRepaint(_PadPainter old) =>
-      old.x != x || old.y != y || old.limits != limits;
+      old.x != x ||
+      old.y != y ||
+      old.limits != limits ||
+      old.live != live ||
+      old.driven != driven;
 }

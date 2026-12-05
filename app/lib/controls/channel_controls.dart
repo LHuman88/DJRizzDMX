@@ -24,6 +24,7 @@ Widget buildChannelControl({
       rig: rig,
       entry: entry,
       control: control,
+      live: LiveInfo.of(rig, entry, layout, control),
       enabled: enabled,
     ),
     ControlKind.xyPad => PanTiltControl(
@@ -31,12 +32,14 @@ Widget buildChannelControl({
       rig: rig,
       entry: entry,
       control: control,
+      live: LiveInfo.of(rig, entry, layout, control),
     ),
     ControlKind.colorMix => ColorMixControl(
       key: key,
       rig: rig,
       entry: entry,
       control: control,
+      live: LiveInfo.of(rig, entry, layout, control),
       showIntensity: !layout.controls.any(
         (c) => c.channels.any((ch) => ch.role == ChannelRole.intensity),
       ),
@@ -46,21 +49,72 @@ Widget buildChannelControl({
       rig: rig,
       entry: entry,
       control: control,
+      live: LiveInfo.of(rig, entry, layout, control),
       enabled: enabled,
     ),
   };
 }
 
-/// Title row shared by every control: name, DMX address, live value and a
-/// release button.
+/// What the live output looks like for one control: whether another source
+/// is driving it, and who.
+class LiveInfo {
+  const LiveInfo({required this.driven, this.sources = const []});
+
+  /// Works out [control]'s live state on [entry].
+  factory LiveInfo.of(
+    RigController rig,
+    FixturePatchEntry entry,
+    FixtureControlLayout layout,
+    ChannelControl control,
+  ) {
+    final offsets = <int>{};
+    for (final ch in control.channels) {
+      final o = rig.channelOffsets(entry, ch.key);
+      if (o == null) continue;
+      offsets.add(o.coarse);
+      if (o.fine != null) offsets.add(o.fine!);
+    }
+    if (!rig.isDriven(entry, offsets)) return const LiveInfo(driven: false);
+    final hasDimmer = layout.controls.any(
+      (c) => c.channels.any((ch) => ch.role == ChannelRole.intensity),
+    );
+    final changes = <EffectAttribute>{
+      for (final ch in control.channels)
+        ...switch (ch.role) {
+          ChannelRole.intensity => [EffectAttribute.intensity],
+          ChannelRole.pan || ChannelRole.tilt => [EffectAttribute.position],
+          ChannelRole.colorIntensity => [
+            EffectAttribute.color,
+            if (!hasDimmer) EffectAttribute.intensity,
+          ],
+          ChannelRole.colorWheel => [EffectAttribute.color],
+          _ => const <EffectAttribute>[],
+        },
+    };
+    final sources = rig.driversOf(entry.id, changes: changes);
+    return LiveInfo(
+      driven: true,
+      sources: sources.isEmpty ? const ['another source'] : sources,
+    );
+  }
+
+  final bool driven;
+  final List<String> sources;
+}
+
+/// Title row shared by every control: name, DMX address, your setting,
+/// the value going out and a release button. When another source is
+/// driving the control, a second line says which.
 class _ControlHeader extends StatelessWidget {
   const _ControlHeader({
     required this.label,
     required this.entry,
     required this.control,
     required this.rig,
+    this.live = const LiveInfo(driven: false),
     this.onRelease,
     this.trailing,
+    this.out,
     this.actions = const [],
   });
 
@@ -69,17 +123,25 @@ class _ControlHeader extends StatelessWidget {
   final FixturePatchEntry entry;
   final ChannelControl control;
   final RigController rig;
+  final LiveInfo live;
   final VoidCallback? onRelease;
+
+  /// Your setting.
   final String? trailing;
+
+  /// What is going out, e.g. `out 143`. Defaults to the live DMX value for
+  /// single-channel controls.
+  final String? out;
 
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final addresses = [for (final o in control.offsets) entry.address + o];
-    final live = control.offsets.length == 1
+    final liveDmx = control.offsets.length == 1
         ? rig.liveValue(entry, control.offsets.first)
         : null;
-    return Row(
+    final outText = out ?? (liveDmx == null ? null : 'out $liveDmx');
+    final row = Row(
       children: [
         Expanded(
           child: Text.rich(
@@ -95,10 +157,19 @@ class _ControlHeader extends StatelessWidget {
             ),
           ),
         ),
-        if (trailing != null)
-          Text(trailing!, style: text.bodySmall)
-        else if (live != null)
-          Text('DMX $live', style: text.bodySmall),
+        if (trailing != null) Text(trailing!, style: text.bodySmall),
+        if (outText != null)
+          Padding(
+            padding: const EdgeInsets.only(left: 8),
+            child: Text(
+              outText,
+              key: Key('out:${entry.id}:${control.label}'),
+              style: text.bodySmall?.copyWith(
+                color: live.driven ? StepSlider.liveColor : Colors.white38,
+                fontWeight: live.driven ? FontWeight.w600 : null,
+              ),
+            ),
+          ),
         ...actions,
         if (onRelease != null)
           IconButton(
@@ -108,6 +179,27 @@ class _ControlHeader extends StatelessWidget {
             icon: const Icon(Icons.restart_alt),
             onPressed: onRelease,
           ),
+      ],
+    );
+    if (!live.driven) return row;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        row,
+        Row(
+          key: Key('driven:${entry.id}:${control.label}'),
+          children: [
+            const Icon(Icons.sensors, size: 14, color: StepSlider.liveColor),
+            const SizedBox(width: 4),
+            Expanded(
+              child: Text(
+                'Live from ${live.sources.join(', ')}',
+                overflow: TextOverflow.ellipsis,
+                style: text.bodySmall?.copyWith(color: StepSlider.liveColor),
+              ),
+            ),
+          ],
+        ),
       ],
     );
   }
@@ -120,12 +212,16 @@ class FaderControl extends StatelessWidget {
     required this.rig,
     required this.entry,
     required this.control,
+    this.live = const LiveInfo(driven: false),
     this.enabled = true,
   });
 
   final RigController rig;
   final FixturePatchEntry entry;
   final ChannelControl control;
+
+  /// Whether another source is driving this control, and who.
+  final LiveInfo live;
   final bool enabled;
 
   @override
@@ -142,6 +238,7 @@ class FaderControl extends StatelessWidget {
             entry: entry,
             control: control,
             rig: rig,
+            live: live,
             trailing: '${(v * 100).round()}%',
             onRelease: m.intensity == null
                 ? null
@@ -153,6 +250,8 @@ class FaderControl extends StatelessWidget {
             id: 'fader:${entry.id}:${ch.key}',
             value: v,
             step: 0.01,
+            live: rig.liveFraction(entry, ch.key),
+            driven: live.driven,
             onChanged: enabled ? (x) => rig.setIntensity(entry.id, x) : null,
           ),
         ],
@@ -160,13 +259,22 @@ class FaderControl extends StatelessWidget {
     }
 
     final max = control.is16Bit ? 65535 : 255;
+    // The thumb shows your setting (or what it implies); the live marker
+    // shows what is going out.
+    final offs = rig.channelOffsets(entry, ch.key);
     final coarse =
         m.raw[ch.key] ??
-        rig.liveValue(entry, control.offsets.first) ??
+        rig.expectedValue(entry, control.offsets.first) ??
         ch.defaultValue;
-    final value = control.is16Bit
-        ? (coarse << 8) | (m.fine[ch.key] ?? 0)
-        : coarse;
+    final fineSet = m.raw.containsKey(ch.key)
+        ? (m.fine[ch.key] ?? 0)
+        : (offs?.fine == null ? 0 : rig.expectedValue(entry, offs!.fine!) ?? 0);
+    final value = control.is16Bit ? (coarse << 8) | fineSet : coarse;
+    final liveFrac = rig.liveFraction(entry, ch.key);
+    final liveCoarse = rig.liveValue(entry, control.offsets.first);
+    final liveFine = offs?.fine == null
+        ? null
+        : rig.liveValue(entry, offs!.fine!);
     final cap = ch.capabilityAt(coarse);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -176,9 +284,13 @@ class FaderControl extends StatelessWidget {
           entry: entry,
           control: control,
           rig: rig,
+          live: live,
           trailing:
               '${(value / max * 100).round()}% · DMX $coarse'
-              '${control.is16Bit ? '.${m.fine[ch.key] ?? 0}' : ''}',
+              '${control.is16Bit ? '.$fineSet' : ''}',
+          out: liveCoarse == null
+              ? null
+              : 'out $liveCoarse${control.is16Bit ? '.${liveFine ?? 0}' : ''}',
           onRelease: m.raw.containsKey(ch.key)
               ? () => rig.releaseChannels(entry.id, [ch.key])
               : null,
@@ -189,6 +301,8 @@ class FaderControl extends StatelessWidget {
           max: max.toDouble(),
           // One DMX step: the coarse byte on 16-bit channels.
           step: control.is16Bit ? 256 : 1,
+          live: liveFrac == null ? null : liveFrac * max,
+          driven: live.driven,
           onChanged: enabled
               ? (x) {
                   final v = x.round();
@@ -217,11 +331,15 @@ class PanTiltControl extends StatelessWidget {
     required this.rig,
     required this.entry,
     required this.control,
+    this.live = const LiveInfo(driven: false),
   });
 
   final RigController rig;
   final FixturePatchEntry entry;
   final ChannelControl control;
+
+  /// Whether another source is driving this control, and who.
+  final LiveInfo live;
 
   @override
   Widget build(BuildContext context) {
@@ -232,6 +350,8 @@ class PanTiltControl extends StatelessWidget {
     void set(double p, double t) => rig.setPanTilt(entry.id, p, t);
     String deg(double v, double range) => '${(v * range).toStringAsFixed(1)}°';
     final limited = !entry.limits.isNone;
+    final out = rig.livePanTilt(entry);
+    final outDmx = [for (final o in control.offsets) rig.liveValue(entry, o)];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -240,9 +360,11 @@ class PanTiltControl extends StatelessWidget {
           entry: entry,
           control: control,
           rig: rig,
+          live: live,
           trailing:
               '${control.is16Bit ? '16-bit' : '8-bit'}'
               '${limited ? ' · limited' : ''}',
+          out: outDmx.contains(null) ? null : 'out ${outDmx.join(' / ')}',
           actions: [
             IconButton(
               tooltip: 'Centre',
@@ -268,6 +390,8 @@ class PanTiltControl extends StatelessWidget {
               x: pan,
               y: tilt,
               limits: entry.limits,
+              live: out,
+              driven: live.driven,
               onChanged: set,
             ),
           ),
@@ -280,6 +404,8 @@ class PanTiltControl extends StatelessWidget {
                 id: 'pan:${entry.id}',
                 value: pan,
                 step: 1 / travel.pan,
+                live: out?.pan,
+                driven: live.driven,
                 onChanged: (v) => set(v, tilt),
               ),
             ),
@@ -293,11 +419,20 @@ class PanTiltControl extends StatelessWidget {
                 id: 'tilt:${entry.id}',
                 value: tilt,
                 step: 1 / travel.tilt,
+                live: out?.tilt,
+                driven: live.driven,
                 onChanged: (v) => set(pan, v),
               ),
             ),
           ],
         ),
+        if (live.driven && out != null)
+          Text(
+            'Going out: pan ${deg(out.pan, travel.pan)}, '
+            'tilt ${deg(out.tilt, travel.tilt)}',
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: StepSlider.liveColor),
+          ),
         Text(
           'Arrows move 1°. Degrees count from the start of the travel '
           '(${travel.pan.round()}° pan, ${travel.tilt.round()}° tilt).',
@@ -316,6 +451,7 @@ class ColorMixControl extends StatelessWidget {
     required this.rig,
     required this.entry,
     required this.control,
+    this.live = const LiveInfo(driven: false),
     this.showIntensity = false,
   });
 
@@ -352,6 +488,9 @@ class ColorMixControl extends StatelessWidget {
   final FixturePatchEntry entry;
   final ChannelControl control;
 
+  /// Whether another source is driving this control, and who.
+  final LiveInfo live;
+
   @override
   Widget build(BuildContext context) {
     final m = rig.manual(entry.id);
@@ -364,6 +503,7 @@ class ColorMixControl extends StatelessWidget {
           entry: entry,
           control: control,
           rig: rig,
+          live: live,
           onRelease: m.color == null && !keys.any(m.raw.containsKey)
               ? null
               : () {
@@ -422,36 +562,53 @@ class ColorMixControl extends StatelessWidget {
         ],
         const SizedBox(height: 8),
         for (final (i, ch) in control.channels.indexed)
-          Row(
-            children: [
-              SizedBox(
-                width: 90,
-                child: Text(
-                  '${ch.color ?? ch.name} '
-                  '${m.raw[ch.key] ?? rig.liveValue(entry, control.offsets[i]) ?? 0}',
-                ),
-              ),
-              Expanded(
-                child: SliderTheme(
-                  data: SliderTheme.of(context).copyWith(
-                    activeTrackColor: _emitterColors[ch.color],
-                    thumbColor: _emitterColors[ch.color],
-                  ),
-                  child: StepSlider(
-                    id: 'emitter:${entry.id}:${ch.key}',
-                    step: 1,
-                    value:
-                        (m.raw[ch.key] ??
-                                rig.liveValue(entry, control.offsets[i]) ??
-                                0)
-                            .toDouble(),
-                    max: 255,
-                    onChanged: (v) => rig.setRaw(entry.id, ch.key, v.round()),
-                  ),
-                ),
-              ),
-            ],
+          _emitterRow(context, m, i, ch),
+      ],
+    );
+  }
+
+  Widget _emitterRow(
+    BuildContext context,
+    ManualState m,
+    int i,
+    ChannelDef ch,
+  ) {
+    final offset = control.offsets[i];
+    final set = m.raw[ch.key] ?? rig.expectedValue(entry, offset) ?? 0;
+    final out = rig.liveValue(entry, offset);
+    final driven = rig.isDriven(entry, [offset]);
+    return Row(
+      children: [
+        SizedBox(width: 90, child: Text('${ch.color ?? ch.name} $set')),
+        Expanded(
+          child: SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              activeTrackColor: _emitterColors[ch.color],
+              thumbColor: _emitterColors[ch.color],
+            ),
+            child: StepSlider(
+              id: 'emitter:${entry.id}:${ch.key}',
+              step: 1,
+              value: set.toDouble(),
+              max: 255,
+              live: out?.toDouble(),
+              driven: driven,
+              onChanged: (v) => rig.setRaw(entry.id, ch.key, v.round()),
+            ),
           ),
+        ),
+        SizedBox(
+          width: 30,
+          child: Text(
+            driven && out != null ? '$out' : '',
+            key: Key('emitter-out:${entry.id}:${ch.key}'),
+            textAlign: TextAlign.end,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: StepSlider.liveColor,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
       ],
     );
   }
@@ -467,12 +624,16 @@ class RangeControl extends StatelessWidget {
     required this.rig,
     required this.entry,
     required this.control,
+    this.live = const LiveInfo(driven: false),
     this.enabled = true,
   });
 
   final RigController rig;
   final FixturePatchEntry entry;
   final ChannelControl control;
+
+  /// Whether another source is driving this control, and who.
+  final LiveInfo live;
   final bool enabled;
 
   static const _maxChips = 8;
@@ -483,9 +644,13 @@ class RangeControl extends StatelessWidget {
     final m = rig.manual(entry.id);
     final v =
         m.raw[ch.key] ??
-        rig.liveValue(entry, control.offsets.first) ??
+        rig.expectedValue(entry, control.offsets.first) ??
         ch.defaultValue;
     final selected = control.optionAt(v);
+    final out = rig.liveValue(entry, control.offsets.first);
+    // The option going out, when another source has picked a different one.
+    final outOption = live.driven && out != null ? control.optionAt(out) : null;
+    final showOut = outOption != null && !identical(outOption, selected);
     void pick(RangeOption o) => rig.setRaw(entry.id, ch.key, o.value);
 
     final isWheel = control.kind == ControlKind.wheel;
@@ -504,10 +669,17 @@ class RangeControl extends StatelessWidget {
           entry: entry,
           control: control,
           rig: rig,
+          live: live,
           onRelease: m.raw.containsKey(ch.key)
               ? () => rig.releaseChannels(entry.id, [ch.key])
               : null,
         ),
+        if (showOut && !buttons.contains(outOption))
+          Text(
+            'Going out: ${outOption.label} ($out)',
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: StepSlider.liveColor),
+          ),
         const SizedBox(height: 6),
         if (buttons.isNotEmpty)
           Wrap(
@@ -520,6 +692,10 @@ class RangeControl extends StatelessWidget {
                   avatar: isWheel ? _slotIcon(o) : null,
                   label: Text(o.label),
                   selected: identical(o, selected),
+                  // Amber ring: what another source is sending now.
+                  side: showOut && identical(o, outOption)
+                      ? const BorderSide(color: StepSlider.liveColor, width: 2)
+                      : null,
                   onSelected: enabled ? (_) => pick(o) : null,
                 ),
             ],
@@ -563,6 +739,10 @@ class RangeControl extends StatelessWidget {
                   max: selected.end.toDouble(),
                   divisions: selected.end - selected.start,
                   label: '$v',
+                  live: out != null && selected.contains(out)
+                      ? out.toDouble()
+                      : null,
+                  driven: live.driven,
                   onChanged: enabled
                       ? (x) => rig.setRaw(entry.id, ch.key, x.round())
                       : null,

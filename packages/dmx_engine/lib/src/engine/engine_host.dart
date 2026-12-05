@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import '../output/sinks.dart';
 import 'commands.dart';
 import 'engine.dart';
+import 'output_layers.dart';
 
 /// Where to send DMX. Plain data, so it can cross into the engine isolate,
 /// which builds the actual sockets.
@@ -71,6 +72,7 @@ class EngineSnapshot {
     this.beat = 0,
     this.bpm = 120,
     this.runningEffects = const [],
+    this.layers = const {},
   });
 
   final Map<int, Uint8List> frames;
@@ -86,6 +88,10 @@ class EngineSnapshot {
 
   /// Ids of the effects running now, in start order.
   final List<String> runningEffects;
+
+  /// Fixtures whose output something other than the programmer is
+  /// changing: effects, group masters, busk flash and strobe.
+  final Map<String, List<FixtureLayer>> layers;
 }
 
 class OutputStatus {
@@ -188,6 +194,7 @@ class EngineHost implements EngineConnection {
         beat: engine.state.effects.beat,
         bpm: engine.state.effects.bpm,
         runningEffects: engine.state.effects.running.keys.toList(),
+        layers: engine.layers,
       ));
     });
     await for (final message in inbox) {
