@@ -216,15 +216,19 @@ class _Fit {
         if (e.value > 0.05) count[e.key] = (count[e.key] ?? 0) + 1;
       }
     }
-    // The gobo wheel measured most is the reference the base line
-    // describes (an open beam focuses like it too); other wheels get a
-    // correction relative to it. An element in every point can't be told
-    // apart from the base line, so it is part of it.
+    // An element in every point can't be told apart from the base line,
+    // so it is part of it.
     final gobos = count.keys.where((k) => k.startsWith('gobo:')).toList()
       ..sort((a, b) => count[b]! - count[a]!);
+    // With open-beam points the open beam is the base line and every gobo
+    // wheel gets its own correction; without them the most measured wheel
+    // is the reference.
+    final hasOpen = points.any((p) => !p.optics.elements.entries
+        .any((e) => e.key.startsWith('gobo:') && e.value > 0.05));
+    final reference = hasOpen ? null : gobos.firstOrNull;
     final elements = [
       for (final e in count.keys)
-        if (e != gobos.firstOrNull && count[e]! < points.length) e
+        if (e != reference && count[e]! < points.length) e
     ]..sort();
     for (final e in elements) {
       terms.add(_Term(_TermKind.offset, e));

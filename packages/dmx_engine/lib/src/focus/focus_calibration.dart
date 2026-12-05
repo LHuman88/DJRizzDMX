@@ -71,12 +71,15 @@ class FocusCalibrationStep {
 /// farthest surfaces it can reach.
 ///
 /// Steps, in order:
-/// 1. A gobo on the first gobo wheel, zoom narrow, nearest throw.
+/// 1. Open beam (no gobo, no prism), zoom narrow, nearest throw.
 /// 2. The same at the farthest throw (focus against distance).
-/// 3. and 4. Zoom wide, far then near (focus against zoom).
-/// 5. Every other gobo wheel, far throw (each wheel's own correction).
-/// 6. Every prism with the gobo in, far throw, then near (optional).
+/// 3. and 4. Open beam, zoom wide, far then near (focus against zoom).
+/// 5. Each gobo wheel, far throw (its correction), then near (optional).
+/// 6. Each prism with a gobo in, far throw, then near (optional).
 /// 7. Frost, far throw (optional).
+///
+/// Targets are the nearest and farthest of [focusTargets] the fixture
+/// can reach; the back wall is never used.
 class FocusCalibrationPlan {
   FocusCalibrationPlan._(this.steps, this.near, this.far);
 
@@ -94,111 +97,144 @@ class FocusCalibrationPlan {
     Venue? venue,
     PanTiltLimits limits = PanTiltLimits.none,
   }) {
-    // Reachable aim points and their throws.
+    // Reachable focus targets and their throws.
     ({AimPoint point, double distance})? near, far;
     if (placement != null && venue != null) {
-      for (final p in venue.aimTestPoints) {
+      for (final p in focusTargets(venue)) {
         final aim = placement.aimAt(p.point, limits: limits);
         if (aim == null) continue;
-        final hit = placement.hit(venue, aim.pan, aim.tilt);
+        final hit = venue.throwTo(
+          placement.position,
+          placement.beamDirection(aim.pan, aim.tilt),
+        );
         if (hit == null) continue;
         final d = hit.distance;
         if (near == null || d < near.distance) near = (point: p, distance: d);
         if (far == null || d > far.distance) far = (point: p, distance: d);
       }
     }
-    final gobos =
-        optics.elements.where((e) => e.kind == OpticalElementKind.gobo);
-    final base = gobos.firstOrNull;
+    final gobos = optics.elements
+        .where((e) => e.kind == OpticalElementKind.gobo)
+        .toList();
+    final firstGobo = gobos.firstOrNull;
     final narrow = optics.narrowZoom;
     final wide = 1 - narrow;
-    final baseIn = [if (base != null) base.id];
-    final what = base == null ? 'the beam edge' : 'the gobo';
+    final zooms = optics.zoomChannel != null;
+    FocusCalibrationStep open(
+      String id,
+      String title,
+      String why,
+      double zoom,
+      int rank,
+      AimPoint? target,
+    ) =>
+        FocusCalibrationStep(
+          id: id,
+          title: title,
+          why: why,
+          zoom: zoom,
+          inBeam: const [],
+          throwRank: rank,
+          target: target,
+        );
     final steps = <FocusCalibrationStep>[
-      FocusCalibrationStep(
-        id: 'base-near',
-        title: base == null
-            ? 'Near throw'
-            : 'Near throw, ${base.label.toLowerCase()}',
-        why: 'Sets the focus for $what at a short throw.',
-        zoom: narrow,
-        inBeam: baseIn,
-        throwRank: 0,
-        target: near?.point,
+      // 1. The open beam (no gobo, no prism): near and far, narrow and
+      // wide. This is the base line everything else corrects.
+      open(
+        'open-near-narrow',
+        zooms ? 'Open beam, near, zoom narrow' : 'Open beam, near',
+        'Sets the focus of the beam edge at a short throw.',
+        narrow,
+        0,
+        near?.point,
       ),
-      FocusCalibrationStep(
-        id: 'base-far',
-        title: base == null
-            ? 'Far throw'
-            : 'Far throw, ${base.label.toLowerCase()}',
-        why: 'Teaches how focus changes with distance.',
-        zoom: narrow,
-        inBeam: baseIn,
-        throwRank: 1,
-        target: far?.point,
+      open(
+        'open-far-narrow',
+        zooms ? 'Open beam, far, zoom narrow' : 'Open beam, far',
+        'Teaches how focus changes with distance.',
+        narrow,
+        1,
+        far?.point,
       ),
-      if (optics.zoomChannel != null) ...[
-        FocusCalibrationStep(
-          id: 'zoom-far',
-          title: 'Far throw, zoom wide',
-          why: 'Teaches how zoom moves the focus.',
-          zoom: wide,
-          inBeam: baseIn,
-          throwRank: 0,
-          target: far?.point,
+      if (zooms) ...[
+        open(
+          'open-far-wide',
+          'Open beam, far, zoom wide',
+          'Teaches how zoom moves the focus.',
+          wide,
+          0,
+          far?.point,
         ),
-        FocusCalibrationStep(
-          id: 'zoom-near',
-          title: 'Near throw, zoom wide',
-          why: 'Teaches how zoom and distance work together.',
-          zoom: wide,
-          inBeam: baseIn,
-          throwRank: 1,
-          target: near?.point,
-          optional: true,
+        open(
+          'open-near-wide',
+          'Open beam, near, zoom wide',
+          'Teaches how zoom and distance work together.',
+          wide,
+          1,
+          near?.point,
         ),
       ],
-      for (final g in gobos.skip(1))
+      // 2. Each gobo wheel: its own place in the optics.
+      for (final g in gobos) ...[
         FocusCalibrationStep(
-          id: 'gobo-${g.id}',
+          id: 'gobo-far-${g.id}',
           title: 'Far throw, ${g.label.toLowerCase()}',
-          why: 'This wheel sits at its own place in the optics, so it '
-              'focuses differently.',
+          why: 'A gobo sits at its own place in the optics; this measures '
+              'how far it moves the sharp point.',
           zoom: narrow,
           inBeam: [g.id],
           throwRank: 0,
           target: far?.point,
         ),
-      for (final p in optics.elements
-          .where((e) => e.kind == OpticalElementKind.prism)) ...[
         FocusCalibrationStep(
-          id: 'prism-${p.id}',
-          title: 'Far throw, ${p.label} with gobo',
-          why: 'A prism shifts the sharp point; this measures by how much.',
+          id: 'gobo-near-${g.id}',
+          title: 'Near throw, ${g.label.toLowerCase()}',
+          why: 'Refines the gobo correction for close surfaces.',
           zoom: narrow,
-          inBeam: [...baseIn, p.id],
-          throwRank: 0,
-          target: far?.point,
-        ),
-        FocusCalibrationStep(
-          id: 'prism-near-${p.id}',
-          title: 'Near throw, ${p.label} with gobo',
-          why: 'Refines the prism correction for close surfaces.',
-          zoom: narrow,
-          inBeam: [...baseIn, p.id],
+          inBeam: [g.id],
           throwRank: 1,
           target: near?.point,
           optional: true,
         ),
       ],
+      // 3. Prisms, with a gobo in (how they are used).
+      for (final p in optics.elements
+          .where((e) => e.kind == OpticalElementKind.prism)) ...[
+        FocusCalibrationStep(
+          id: 'prism-far-${p.id}',
+          title: firstGobo == null
+              ? 'Far throw, ${p.label}'
+              : 'Far throw, ${p.label} with gobo',
+          why: 'A prism shifts the sharp point; this measures by how much.',
+          zoom: narrow,
+          inBeam: [if (firstGobo != null) firstGobo.id, p.id],
+          throwRank: 0,
+          target: far?.point,
+        ),
+        FocusCalibrationStep(
+          id: 'prism-near-${p.id}',
+          title: firstGobo == null
+              ? 'Near throw, ${p.label}'
+              : 'Near throw, ${p.label} with gobo',
+          why: 'Refines the prism correction for close surfaces.',
+          zoom: narrow,
+          inBeam: [if (firstGobo != null) firstGobo.id, p.id],
+          throwRank: 1,
+          target: near?.point,
+          optional: true,
+        ),
+      ],
+      // 4. Frost.
       for (final f
           in optics.elements.where((e) => e.kind == OpticalElementKind.frost))
         FocusCalibrationStep(
           id: 'frost-${f.id}',
-          title: 'Far throw, ${f.label.toLowerCase()} with gobo',
+          title: firstGobo == null
+              ? 'Far throw, ${f.label.toLowerCase()}'
+              : 'Far throw, ${f.label.toLowerCase()} with gobo',
           why: 'Frost softens the image; set the focus you like with it in.',
           zoom: narrow,
-          inBeam: [...baseIn, f.id],
+          inBeam: [if (firstGobo != null) firstGobo.id, f.id],
           throwRank: 0,
           target: far?.point,
           optional: true,
@@ -206,6 +242,38 @@ class FocusCalibrationPlan {
     ];
     return FocusCalibrationPlan._(steps, near, far);
   }
+
+  /// Aim points that make good focus targets: the floor, ceiling, front
+  /// and side wall centres and the room points on a surface (dance floor,
+  /// stage). Never the back wall behind the DJ (or its corners): a beam
+  /// there points back at the booth. Objects in the air (mirror ball,
+  /// presenter) are left out of the plan; they can still be focused on
+  /// from their own target.
+  static List<AimPoint> focusTargets(Venue venue) => [
+        for (final a in venue.aimTestPoints)
+          if (isFocusTarget(venue, a.id)) a,
+      ];
+
+  /// See [focusTargets].
+  static bool isFocusTarget(Venue venue, String aimPointId) {
+    if (aimPointId.startsWith('point:')) {
+      final p = venue.point(aimPointId.substring(6));
+      return p != null && p.radius <= 0;
+    }
+    return const {
+      'floor',
+      'ceiling',
+      'wall-front',
+      'wall-left',
+      'wall-right',
+    }.contains(aimPointId);
+  }
+
+  /// True for targets on or near the back wall, which focus never uses.
+  static bool isBackWall(String aimPointId) =>
+      aimPointId == 'wall-back' ||
+      aimPointId == 'corner-bl' ||
+      aimPointId == 'corner-br';
 
   /// Steps [model] still needs, required ones first.
   List<FocusCalibrationStep> remaining(FocusModel model) => [

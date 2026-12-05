@@ -159,8 +159,11 @@ class _FocusCalibrationPanelState extends State<FocusCalibrationPanel> {
               const SizedBox(height: 4),
               Text(
                 'Focus is learnt against throw distance, so this fixture '
-                'stays sharp in every venue once it is done. Turn focus until '
-                'the gobo edge is crisp on the surface, then save.',
+                'stays sharp in every venue once it is done. Start with the '
+                'open beam (no gobo or prism) near and far, at narrow and '
+                'wide zoom, then add the gobo, prism and frost corrections. '
+                'Turn focus until the beam edge (or gobo) is crisp, then '
+                'save. The back wall is never used.',
                 style: theme.textTheme.bodySmall,
               ),
               const SizedBox(height: 12),
@@ -203,7 +206,7 @@ class _FocusCalibrationPanelState extends State<FocusCalibrationPanel> {
       else if (hit == null)
         'The beam is not landing on the venue.'
       else
-        'Beam lands on ${hit.surface.name}, '
+        'Beam lands on ${hit.name}, '
             '${toFeet(hit.distance).toStringAsFixed(1)} $lengthUnit away'
             '${widget.targetLabel == null ? '' : ' (${widget.targetLabel})'}.',
       if (model.isEmpty)

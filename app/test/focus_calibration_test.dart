@@ -146,11 +146,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('focus-cal:focus-1')), findsOneWidget);
 
-    final go = find.byKey(const Key('focus-step-go:focus-1:base-near'));
+    final go = find.byKey(const Key('focus-step-go:focus-1:open-near-narrow'));
     await tester.ensureVisible(go);
     await tester.tap(go);
     await tester.pumpAndSettle();
-    expect(rig.manual('focus-1').raw['Rotating Gobo Wheel'], isNot(0));
+    expect(rig.manual('focus-1').raw['Rotating Gobo Wheel'], 0);
+    expect(rig.manualOptics('focus-1').elements, isEmpty);
 
     final up = find.byKey(const Key('focus:focus-1:+'));
     await tester.ensureVisible(up);
@@ -192,7 +193,45 @@ void main() {
     await tester.tap(find.byKey(const Key('v3d-focus:focus:floor')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('focus-cal:focus-1')), findsOneWidget);
-    expect(rig.beamHit('focus-1')!.surface.id, 'floor');
+    expect(rig.beamHit('focus-1')!.id, 'floor');
     expect(rig.autoFocusActive('focus-1'), isFalse);
+  });
+
+  testWidgets('room points: edit X/Y/Z on the Venue page, aim in 3D', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    final rig = rigOf(tester);
+    rig.setPlacement('focus-1', placement);
+    await tester.tap(find.byKey(const Key('nav:Venue')));
+    await tester.pumpAndSettle();
+    for (final id in ['dance-floor', 'stage', 'presenter', 'mirror-ball']) {
+      expect(find.byKey(Key('v3d-aim:point:$id')), findsOneWidget);
+    }
+    final x = find.descendant(
+      of: find.byKey(const Key('room-point:stage:X')),
+      matching: find.byType(TextField),
+    );
+    await tester.ensureVisible(x);
+    await tester.enterText(x, '-6');
+    await tester.pump();
+    expect(rig.venue.point('stage')!.point.x, closeTo(-6 * 0.3048, 1e-9));
+    // Changing the room size keeps the points.
+    final w = find.descendant(
+      of: find.byKey(const Key('room-width')),
+      matching: find.byType(TextField),
+    );
+    await tester.ensureVisible(w);
+    await tester.enterText(w, '40');
+    await tester.pump();
+    expect(rig.venue.point('stage')!.point.x, closeTo(-6 * 0.3048, 1e-9));
+
+    await tester.tap(find.byKey(const Key('v3d-aim:point:dance-floor')));
+    await tester.pump();
+    expect(rig.beamHit('focus-1')!.id, 'floor');
+    // AI Busk hears about them.
+    expect([
+      for (final p in rig.venueBrief()['points'] as List) p['id'],
+    ], contains('mirror-ball'));
   });
 }

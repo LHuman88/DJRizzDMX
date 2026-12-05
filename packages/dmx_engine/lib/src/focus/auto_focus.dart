@@ -38,7 +38,8 @@ class AutoFocusReading {
   /// Throw distance, metres.
   final double distance;
 
-  /// The id of the surface the beam lands on.
+  /// The id of the surface the beam lands on, or `point:<id>` for a room
+  /// object in its way (the mirror ball).
   final String surface;
 
   /// Focus sent, 0–1.
@@ -87,7 +88,10 @@ class AutoFocusRig {
       readings.remove(fixture.id);
       return s;
     }
-    final hit = setup.placement.hit(venue, head.pan, head.tilt);
+    final hit = venue.throwTo(
+      setup.placement.position,
+      setup.placement.beamDirection(head.pan, head.tilt),
+    );
     if (hit == null) {
       // Pointing out of the modelled room: hold the last focus so a beam
       // sweeping through a doorway doesn't snap.
@@ -100,7 +104,7 @@ class AutoFocusRig {
     final focus = (f + setup.trim).clamp(0.0, 1.0);
     readings[fixture.id] = AutoFocusReading(
       distance: hit.distance,
-      surface: hit.surface.id,
+      surface: hit.id,
       focus: focus,
       unmeasured: setup.model.unmeasured(state),
     );

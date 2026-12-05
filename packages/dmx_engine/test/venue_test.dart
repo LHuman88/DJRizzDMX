@@ -155,7 +155,13 @@ void main() {
         'corner-fr',
         'corner-bl',
         'corner-br',
+        'point:dance-floor',
+        'point:stage',
+        'point:presenter',
+        'point:mirror-ball',
       ]);
+      expect(points['point:dance-floor'], closeVec(const Vec3(0, 5, 0)));
+      expect(points['point:mirror-ball'], closeVec(const Vec3(0, 5, 3.4)));
       expect(points['ceiling'], closeVec(const Vec3(0, 5, 4)));
       expect(points['wall-front'], closeVec(const Vec3(0, 11, 2)));
       expect(points['wall-back'], closeVec(const Vec3(0, -1, 2)));
@@ -172,9 +178,29 @@ void main() {
       for (final a in venue.aimTestPoints) {
         final aim = mover.aimAt(a.point);
         expect(aim, isNotNull, reason: a.label);
-        final hit = mover.hit(venue, aim!.pan, aim.tilt)!;
-        expect(hit.point, closeVec(a.point, 1e-6), reason: a.label);
+        final dir = mover.beamDirection(aim!.pan, aim.tilt);
+        final hit = mover.hit(venue, aim.pan, aim.tilt)!;
+        final object = venue.point(a.id.replaceFirst('point:', ''));
+        if (object != null && object.radius > 0) {
+          // Objects in the air stop the beam before the wall behind.
+          final t = venue.throwTo(mover.position, dir)!;
+          expect(t.id, a.id);
+          expect(t.distance, closeTo(mover.position.distanceTo(a.point), 1e-6));
+        } else {
+          expect(hit.point, closeVec(a.point, 1e-6), reason: a.label);
+        }
       }
+    });
+
+    test('room points survive JSON, and old files get the defaults', () {
+      final moved = venue.copyWith(points: [
+        venue.point('stage')!.copyWith(point: const Vec3(-2, 3, 0.4)),
+      ]);
+      final back = Venue.fromJson(moved.toJson());
+      expect(back.points.single.point, closeVec(const Vec3(-2, 3, 0.4)));
+      final old = venue.toJson()..remove('points');
+      expect(Venue.fromJson(old).points.map((p) => p.id),
+          ['dance-floor', 'stage', 'presenter', 'mirror-ball']);
     });
 
     test('venues without a box shape skip the corners', () {
