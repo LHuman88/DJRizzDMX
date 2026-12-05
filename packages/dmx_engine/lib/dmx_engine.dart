@@ -38,3 +38,4 @@ export 'src/show/scene.dart';
 export 'src/simulator/virtual_node.dart';
 export 'src/venue/geometry.dart';
 export 'src/venue/venue.dart';
+export 'src/venue/venue_brief.dart';

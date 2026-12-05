@@ -276,7 +276,10 @@ void main() {
         rig.headPosition('spot-1').pan,
         closeTo(before + 1 / rig.travelDeg(rig.entry('spot-1')!).pan, 1e-9),
       );
-      await tester.tap(find.byKey(const Key('jog:spot-1:light')));
+      final light = find.byKey(const Key('jog:spot-1:light'));
+      await tester.ensureVisible(light);
+      await tester.pumpAndSettle();
+      await tester.tap(light);
       await tester.pump();
       expect(rig.manual('spot-1').intensity, 1);
 

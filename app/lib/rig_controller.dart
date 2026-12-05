@@ -808,6 +808,21 @@ class RigController extends ChangeNotifier {
     );
   }
 
+  /// The room and every fixture's placement as plain JSON, for AI Busk and
+  /// any other designer that plans from the venue (see [VenueBrief]).
+  Map<String, dynamic> venueBrief() => VenueBrief.describe(venue, [
+    for (final e in _patch)
+      VenueBriefFixture(
+        id: e.id,
+        label: e.label,
+        model: profileOf(e).displayName,
+        canMove: modeOf(e).slots
+            .any((s) => s != null && s.channel.role == ChannelRole.pan),
+        placement: _placements[e.id],
+        limits: e.limits,
+      ),
+  ]);
+
   /// Calibration step 1: the beam points straight out of the base
   /// (straight up on an upright fixture, straight down when hung). Stores
   /// the head's tilt as tilt zero.
