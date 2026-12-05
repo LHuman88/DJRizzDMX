@@ -23,6 +23,7 @@ class BuskRequest {
       AimTarget.corners,
     ],
     this.recent = const [],
+    this.venue,
   });
 
   final NowPlaying track;
@@ -40,6 +41,10 @@ class BuskRequest {
 
   /// Summaries of the last few designs, so back-to-back songs differ.
   final List<String> recent;
+
+  /// The room and where each fixture sits, from [VenueBrief.describe], or
+  /// null if the venue isn't set up.
+  final Map<String, dynamic>? venue;
 }
 
 /// Asks Claude to design the lights for a song.
@@ -77,6 +82,7 @@ How to design:
 - Palette: 2 to 6 colours as #rrggbb with short names. One dominant colour and one or two accents usually beat a rainbow. Follow the palette lean and colour variety bias. Colour indexes in looks refer to this palette.
 - Give every group a look in every section, by its id from the rig (or "all"). Use each fixture model for what it is good at (see the notes in the rig). Pars cannot move; wheel fixtures snap colours, so keep their colour changes on bars or slower.
 - Movement is seasoning: mostly still or slow, bigger and faster only at peaks. cycleBeats is the length of one cycle in beats (0.25 to 32); size is 0 to 1. Aim at real surfaces from the venue targets.
+- If a venue is given, use it: room size (metres), where each fixture hangs, which aim points each mover can reach and its throw to each surface. Low ceilings and short throws suit tight gobos and floor texture; tall rooms and long throws suit aerial beams and fans. Never aim into an audience zone at eye level.
 - Strobe sparingly, only at peaks or accents, and never if the rig says strobe is not allowed. The app caps strobe and fast flashes at the safe rate whatever you ask.
 - Vary between songs: avoid repeating the colour pair and movement of the recent designs.
 - summary: one short line the DJ reads on a touch screen, e.g. "Deep blue verses, magenta and white fans on the drops".
@@ -89,6 +95,7 @@ How to design:
       'song': r.track.toJson(),
       'rig': r.rig.describe(),
       'venueTargets': [for (final t in r.targets) t.name],
+      if (r.venue != null) 'venue': r.venue,
       'safety': {
         'strobeAllowed': r.allowStrobe,
         'maxFlashesPerSecond': r.strobeCapHz,

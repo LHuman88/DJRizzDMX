@@ -325,6 +325,7 @@ class AiBuskController extends ChangeNotifier {
           biases: biases,
           music: music.listening ? music.state : null,
           recent: List.of(_recent),
+          venue: rig.venueBrief(),
         ),
       );
       cache.put(ck, d);

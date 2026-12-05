@@ -15,6 +15,7 @@ The latest Windows build is posted after every merge to `main`: [djrizzdmx-windo
 | `packages/dmx_engine/lib/src/groups`, `lib/src/effects` | Fixture groups and the group effect engine (beat-clocked chases, waves, shapes, fans, group masters), shared by the Groups page, the busker screen and AI Busk. |
 | `packages/dmx_engine/fixtures` | Fixture profiles (Open Fixture Library style JSON), one file per fixture, every DMX mode. |
 | `packages/dmx_engine/lib/src/music`, `lib/src/ai` | Beat tracker, Spotify now-playing client, and AI Busk (Claude design request, validation, section player). |
+| `app/lib/venue3d` | The Venue page's 3D room view: orbit camera and painter, fixtures with live beams, and tappable aim, calibration and (later) focus targets. `VenueBrief` in the engine is the room and placements as JSON, which AI Busk receives with every design request. |
 | `app` | Flutter app (Windows, iPad, macOS). Runs the engine in its own isolate. Native audio capture and Windows "now playing" are in `app/windows/runner`, `app/ios/Runner/AppDelegate.swift` and `app/macos/Runner/MainFlutterWindow.swift`. |
 | `docs` | Requirements and milestone plan. |
 

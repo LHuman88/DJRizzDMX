@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:dmx_engine/dmx_engine.dart';
@@ -5,20 +6,203 @@ import 'package:material_ui/material_ui.dart';
 
 import '../rig_controller.dart';
 import '../units.dart';
+import '../venue3d/venue_view_3d.dart';
 import '../widgets/step_slider.dart';
 
-/// The venue: room size, a top-down plan, and where each fixture sits and
-/// which way it faces. This is the groundwork for aiming beams at places in
-/// the room instead of at pan/tilt numbers.
-class VenuePage extends StatelessWidget {
+/// The venue: a 3D view of the room and fixtures with aim and calibration
+/// targets in the scene, the room size, and where each fixture sits and
+/// which way it faces. The same room and placements are what AI Busk is
+/// told about (see [RigController.venueBrief]).
+class VenuePage extends StatefulWidget {
   const VenuePage({super.key, required this.rig});
 
   final RigController rig;
 
   @override
+  State<VenuePage> createState() => _VenuePageState();
+}
+
+class _VenuePageState extends State<VenuePage> {
+  String? _selected;
+
+  /// The last aim target used from the 3D view, drawn highlighted.
+  String? _lastAim;
+
+  /// Where the last tap on a surface aimed, if that was the last aim.
+  Vec3? _tapPoint;
+  final _cardKeys = <String, GlobalKey>{};
+
+  RigController get rig => widget.rig;
+
+  bool _moves(FixturePatchEntry e) =>
+      rig.modeOf(e).slots.any((s) => s?.channel.role == ChannelRole.pan);
+
+  /// The selected fixture, if it is a placed mover.
+  FixturePatchEntry? get _selectedMover {
+    final id = _selected;
+    if (id == null || rig.placement(id) == null) return null;
+    final e = rig.entry(id);
+    return e != null && _moves(e) ? e : null;
+  }
+
+  void _select(String? id) {
+    setState(() => _selected = id);
+    if (id == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _cardKeys[id]?.currentContext;
+      if (ctx != null && ctx.mounted) {
+        Scrollable.ensureVisible(
+          ctx,
+          duration: const Duration(milliseconds: 250),
+          alignment: 0.05,
+        );
+      }
+    });
+  }
+
+  void _snack(String s) => ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(s)));
+
+  /// Aims the selected mover at [point], or every placed mover if none is
+  /// selected.
+  void _aim(String markerId, String label, Vec3 point) {
+    final sel = _selectedMover;
+    final ids = sel != null
+        ? [sel.id]
+        : [
+            for (final e in rig.patch)
+              if (rig.placement(e.id) != null && _moves(e)) e.id,
+          ];
+    if (ids.isEmpty) {
+      _snack('Place a moving head first');
+      return;
+    }
+    final missed = [
+      for (final id in ids)
+        if (!rig.aimAt(id, point)) rig.entry(id)!.label,
+    ];
+    setState(() => _lastAim = markerId);
+    if (missed.isNotEmpty) {
+      _snack(
+        '${missed.join(', ')} cannot reach $label within '
+        'its travel and limits',
+      );
+    }
+  }
+
+  /// The buttons floating in the 3D view.
+  ///
+  /// Focus calibration plugs in here: add markers of kind
+  /// [VenueMarkerKind.focus] (for example one per aim point for each mover
+  /// with a focus channel) and the view shows a Focus layer for them.
+  List<VenueMarker> _markers() {
+    final markers = <VenueMarker>[
+      for (final a in rig.venue.aimTestPoints)
+        VenueMarker(
+          id: a.id,
+          label: 'Aim test: ${a.label}',
+          point: a.point,
+          kind: VenueMarkerKind.aim,
+          active: _lastAim == a.id,
+          onTap: () => _aim(a.id, a.label, a.point),
+        ),
+      if (_tapPoint case final t? when _lastAim == 'tap')
+        VenueMarker(
+          id: 'tap',
+          label: 'Aim here again',
+          point: t,
+          kind: VenueMarkerKind.aim,
+          active: true,
+          onTap: () => _aim('tap', 'that point', t),
+        ),
+    ];
+    final sel = _selectedMover;
+    final p = sel == null ? null : rig.placement(sel.id);
+    if (sel != null && p != null) {
+      final id = sel.id;
+      final o = p.orientation;
+      final base = o.toVenue(const Vec3(0, 0, 1));
+      final yaw = p.orientation.yaw * math.pi / 180;
+      final ahead = Vec3(math.sin(yaw), math.cos(yaw), 0);
+      final cw = Vec3(math.cos(yaw), -math.sin(yaw), 0);
+      const reach = 1.0;
+      VenueMarker cal(
+        String glyph,
+        String label,
+        Vec3 dir,
+        VoidCallback f, {
+        double at = reach,
+      }) => VenueMarker(
+        id: glyph,
+        label: label,
+        glyph: glyph,
+        point: p.position + dir * at,
+        anchor: p.position,
+        kind: VenueMarkerKind.calibrate,
+        onTap: f,
+      );
+      markers.addAll([
+        cal(
+          '1',
+          '1. Jog the beam straight out of the base, towards this marker, '
+              'then tap to save tilt zero',
+          base,
+          () {
+            rig.calibrateBaseAxis(id);
+            _snack('${sel.label}: saved step 1 (tilt zero)');
+          },
+        ),
+        cal(
+          '2',
+          '2. Jog the beam level, out of the front, towards this marker, '
+              'then tap to save pan zero',
+          ahead,
+          () {
+            rig.calibrateFront(id);
+            _snack('${sel.label}: saved step 2 (pan zero)');
+          },
+        ),
+        cal(
+          '3',
+          '3. Jog the beam level, a quarter turn clockwise, towards this '
+              'marker, then tap to save pan direction',
+          cw,
+          () {
+            rig.calibrateClockwise(id);
+            _snack('${sel.label}: saved step 3 (pan direction)');
+          },
+        ),
+        cal(
+          '✓',
+          'Check: point the beam along the heading. It should pass '
+              'through marker 2 and this one.',
+          ahead,
+          () => rig.pointAlongHeading(id),
+          at: reach * 1.8,
+        ),
+      ]);
+    }
+    return markers;
+  }
+
+  /// The side panel. Not lazy, so selecting a fixture in 3D can always
+  /// scroll its card into view.
+  Widget _list(List<Widget> children) => SingleChildScrollView(
+    key: const Key('venue-fixtures'),
+    padding: const EdgeInsets.all(16),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: children,
+    ),
+  );
+
+  @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final size = rig.venue.roomSize;
+    if (_selected != null && rig.entry(_selected!) == null) _selected = null;
+
     final room = [
       Text('Room', style: text.titleMedium),
       const SizedBox(height: 4),
@@ -64,10 +248,24 @@ class VenuePage extends StatelessWidget {
               ),
           ],
         ),
-      const SizedBox(height: 16),
-      AspectRatio(
-        aspectRatio: size == null ? 1 : math.max(0.5, size.width / size.depth),
-        child: CustomPaint(painter: _PlanPainter(rig)),
+      ExpansionTile(
+        key: const Key('venue-brief'),
+        tilePadding: EdgeInsets.zero,
+        title: const Text('What AI Busk is told about the room'),
+        childrenPadding: const EdgeInsets.only(bottom: 8),
+        expandedCrossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Sent with every AI Busk design request, in metres: the room, '
+            'each fixture\'s position and mounting, which aim points each '
+            'mover can reach and its throw to each surface.',
+          ),
+          const SizedBox(height: 8),
+          SelectableText(
+            const JsonEncoder.withIndent('  ').convert(rig.venueBrief()),
+            style: text.bodySmall?.copyWith(fontFamily: 'monospace'),
+          ),
+        ],
       ),
     ];
 
@@ -75,6 +273,7 @@ class VenuePage extends StatelessWidget {
       Text('Fixture positions', style: text.titleMedium),
       const SizedBox(height: 4),
       const Text(
+        'Tap a fixture in the 3D view (or its name here) to select it. '
         'Position is the point where pan and tilt cross. Heading is the way '
         'the fixture\'s front (display side) faces: 0 = into the room, '
         '90 = DJ\'s right, 180 = towards the DJ. Pan zero and tilt zero are '
@@ -89,20 +288,24 @@ class VenuePage extends StatelessWidget {
         expandedCrossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Do this once per mover. Turn on Light in its Head box and use '
-            'the pan and tilt arrows there to move the beam.\n'
+            'Do this once per mover. Select it in the 3D view: numbered '
+            'amber markers show where the beam should point for each step. '
+            'Turn on Light and use the pan and tilt arrows (in the 3D view '
+            'or the Head box) to move the beam.\n'
             '1. Enter position, heading and mounting (Upright or Hung). Make '
             'sure pan range matches the fixture\'s menu (540° or 630°).\n'
             '2. Move the beam so it points straight out '
-            'of the base: straight up if upright, straight down if hung. '
-            'Press "1. Beam out of base".\n'
+            'of the base (towards marker 1): straight up if upright, '
+            'straight down if hung. Tap marker 1, or press '
+            '"1. Beam out of base".\n'
             '3. Tilt and pan so the beam is level and points straight out of '
-            'the fixture\'s front, the way the heading says. Press '
-            '"2. Level, out the front".\n'
+            'the fixture\'s front, the way the heading says (marker 2). Tap '
+            'marker 2, or press "2. Level, out the front".\n'
             '4. Keep it level and pan it a quarter turn clockwise seen from '
-            'above (for heading 0, towards the DJ\'s right). Press '
-            '"3. Level, 90° clockwise".\n'
-            '5. Press "Check: point along heading", then try an aim test. '
+            'above (marker 3; for heading 0, towards the DJ\'s right). Tap '
+            'marker 3, or press "3. Level, 90° clockwise".\n'
+            '5. Tap ✓ (or "Check: point along heading"), then tap the cyan '
+            'aim targets or anywhere on a wall, the floor or the ceiling. '
             'Small misses mean the position or height is off; a miss that '
             'grows the further the beam turns means the pan or tilt range '
             'is wrong.\n'
@@ -111,39 +314,199 @@ class VenuePage extends StatelessWidget {
           ),
         ],
       ),
-      for (final e in rig.patch) _PlacementCard(rig: rig, entry: e),
+      for (final e in rig.patch)
+        _PlacementCard(
+          key: _cardKeys.putIfAbsent(e.id, GlobalKey.new),
+          rig: rig,
+          entry: e,
+          selected: e.id == _selected,
+          onSelect: () => _select(e.id == _selected ? null : e.id),
+        ),
     ];
+
+    final sel = _selectedMover;
+    final view = Stack(
+      children: [
+        Positioned.fill(
+          child: Venue3DView(
+            rig: rig,
+            selectedId: _selected,
+            onSelect: _select,
+            markers: _markers(),
+            onSurfaceTap: (point, surface) {
+              if (_selectedMover == null) return;
+              _tapPoint = point;
+              _aim('tap', surface.name, point);
+            },
+          ),
+        ),
+        if (sel != null)
+          Positioned(
+            left: 8,
+            bottom: 8,
+            child: _HeadPad(rig: rig, entry: sel, onClose: () => _select(null)),
+          )
+        else
+          const Positioned(
+            left: 12,
+            bottom: 10,
+            right: 12,
+            child: IgnorePointer(
+              child: Text(
+                'Drag to turn · pinch or scroll to zoom · two fingers to '
+                'move · tap a fixture to select it · cyan targets aim every '
+                'placed mover',
+                style: TextStyle(color: Colors.white54, fontSize: 12),
+              ),
+            ),
+          ),
+      ],
+    );
 
     return LayoutBuilder(
       builder: (context, box) {
         if (box.maxWidth >= 900) {
           return Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SizedBox(
-                width: 420,
-                child: ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: room,
-                ),
-              ),
+              Expanded(child: view),
               const VerticalDivider(width: 1),
-              Expanded(
-                child: ListView(
-                  key: const Key('venue-fixtures'),
-                  padding: const EdgeInsets.all(16),
-                  children: fixtures,
-                ),
+              SizedBox(
+                width: 460,
+                child: _list([...room, const Divider(height: 24), ...fixtures]),
               ),
             ],
           );
         }
-        return ListView(
-          key: const Key('venue-fixtures'),
-          padding: const EdgeInsets.all(16),
-          children: [...room, const Divider(height: 32), ...fixtures],
+        final h = (box.maxHeight * 0.45).clamp(240.0, 520.0);
+        return Column(
+          children: [
+            SizedBox(height: h, child: view),
+            const Divider(height: 1),
+            Expanded(
+              child: _list([...room, const Divider(height: 32), ...fixtures]),
+            ),
+          ],
         );
       },
+    );
+  }
+}
+
+/// Pan/tilt arrows, Light and Centre for the selected mover, floating on
+/// the 3D view so calibration and aim checks happen without scrolling.
+class _HeadPad extends StatelessWidget {
+  const _HeadPad({
+    required this.rig,
+    required this.entry,
+    required this.onClose,
+  });
+
+  final RigController rig;
+  final FixturePatchEntry entry;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final id = entry.id;
+    final travel = rig.travelDeg(entry);
+    final h = rig.headPosition(id);
+    final lit = (rig.manual(id).intensity ?? 0) > 0;
+    void nudge(double dPan, double dTilt) => rig.setPanTilt(
+      id,
+      (h.pan + dPan / travel.pan).clamp(0.0, 1.0),
+      (h.tilt + dTilt / travel.tilt).clamp(0.0, 1.0),
+    );
+    Widget arrow(String key, IconData icon, String tip, VoidCallback f) =>
+        IconButton(
+          key: Key('v3d-head:$key'),
+          tooltip: tip,
+          visualDensity: VisualDensity.compact,
+          icon: Icon(icon),
+          onPressed: f,
+        );
+    return Card(
+      color: Colors.black.withValues(alpha: 0.75),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(10, 4, 4, 4),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  entry.label,
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+                const SizedBox(width: 8),
+                const Text('Light'),
+                Switch(
+                  key: const Key('v3d-head:light'),
+                  value: lit,
+                  onChanged: (on) => rig.setIntensity(id, on ? 1 : 0),
+                ),
+                IconButton(
+                  key: const Key('v3d-head:centre'),
+                  tooltip: 'Centre',
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.center_focus_strong),
+                  onPressed: () => rig.setPanTilt(id, 0.5, 0.5),
+                ),
+                IconButton(
+                  key: const Key('v3d-head:close'),
+                  tooltip: 'Deselect',
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.close),
+                  onPressed: onClose,
+                ),
+              ],
+            ),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('Pan'),
+                arrow(
+                  'pan-',
+                  Icons.chevron_left,
+                  'Pan −1°',
+                  () => nudge(-1, 0),
+                ),
+                arrow(
+                  'pan+',
+                  Icons.chevron_right,
+                  'Pan +1°',
+                  () => nudge(1, 0),
+                ),
+                const SizedBox(width: 8),
+                const Text('Tilt'),
+                arrow(
+                  'tilt-',
+                  Icons.expand_more,
+                  'Tilt −1°',
+                  () => nudge(0, -1),
+                ),
+                arrow(
+                  'tilt+',
+                  Icons.expand_less,
+                  'Tilt +1°',
+                  () => nudge(0, 1),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(left: 4, right: 8),
+                  child: Text(
+                    '${(h.pan * travel.pan).toStringAsFixed(1)}° / '
+                    '${(h.tilt * travel.tilt).toStringAsFixed(1)}°',
+                    key: const Key('v3d-head:readout'),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -151,10 +514,18 @@ class VenuePage extends StatelessWidget {
 enum _Mount { upright, hung, custom }
 
 class _PlacementCard extends StatelessWidget {
-  const _PlacementCard({required this.rig, required this.entry});
+  const _PlacementCard({
+    super.key,
+    required this.rig,
+    required this.entry,
+    this.selected = false,
+    this.onSelect,
+  });
 
   final RigController rig;
   final FixturePatchEntry entry;
+  final bool selected;
+  final VoidCallback? onSelect;
 
   bool get _moves =>
       rig.modeOf(entry).slots.any((s) => s?.channel.role == ChannelRole.pan);
@@ -197,6 +568,12 @@ class _PlacementCard extends StatelessWidget {
 
     return Card(
       margin: const EdgeInsets.only(top: 12),
+      shape: selected
+          ? RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: const BorderSide(color: Colors.white, width: 2),
+            )
+          : null,
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Column(
@@ -205,9 +582,16 @@ class _PlacementCard extends StatelessWidget {
             Row(
               children: [
                 Expanded(
-                  child: Text(
-                    entry.label,
-                    style: Theme.of(context).textTheme.titleSmall,
+                  child: InkWell(
+                    key: Key('select:$id'),
+                    onTap: p == null ? null : onSelect,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Text(
+                        entry.label,
+                        style: Theme.of(context).textTheme.titleSmall,
+                      ),
+                    ),
                   ),
                 ),
                 const Text('Placed'),
@@ -485,95 +869,6 @@ class _NumberFieldState extends State<NumberField> {
       if (v != null && v.isFinite) widget.onChanged(v);
     },
   );
-}
-
-/// Top-down plan: room outline, the DJ origin, and each placed fixture with
-/// an arrow for its heading.
-class _PlanPainter extends CustomPainter {
-  _PlanPainter(this.rig) : _revision = rig.revision;
-
-  final RigController rig;
-  final int _revision;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final floor = rig.venue.surface('floor');
-    final placed = [
-      for (final e in rig.patch)
-        if (rig.placement(e.id) case final p?) (e, p),
-    ];
-    // Bounds in venue metres (the model's unit; only labels are in feet).
-    var minX = -5.0, maxX = 5.0, minY = -1.0, maxY = 11.0;
-    if (floor != null) {
-      minX = floor.origin.x;
-      maxX = floor.origin.x + floor.u.x;
-      minY = floor.origin.y;
-      maxY = floor.origin.y + floor.v.y;
-    }
-    for (final (_, p) in placed) {
-      minX = math.min(minX, p.position.x - 0.5);
-      maxX = math.max(maxX, p.position.x + 0.5);
-      minY = math.min(minY, p.position.y - 0.5);
-      maxY = math.max(maxY, p.position.y + 0.5);
-    }
-    const pad = 16.0;
-    final scale = math.min(
-      (size.width - 2 * pad) / (maxX - minX),
-      (size.height - 2 * pad) / (maxY - minY),
-    );
-    // Y forward is drawn up the screen, so the DJ is at the bottom.
-    Offset at(double x, double y) => Offset(
-      pad + (x - minX) * scale,
-      size.height - pad - (y - minY) * scale,
-    );
-
-    final line = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2
-      ..color = Colors.white54;
-    if (floor != null) {
-      canvas.drawRect(
-        Rect.fromPoints(
-          at(floor.origin.x, floor.origin.y),
-          at(floor.origin.x + floor.u.x, floor.origin.y + floor.v.y),
-        ),
-        line,
-      );
-    }
-    // DJ reference point.
-    final dj = at(0, 0);
-    canvas.drawCircle(dj, 5, Paint()..color = Colors.amberAccent);
-    _label(canvas, 'DJ', dj + const Offset(8, -6), Colors.amberAccent);
-
-    for (final (e, p) in placed) {
-      final c = at(p.position.x, p.position.y);
-      final front = p.orientation.toVenue(const Vec3(0, 1, 0));
-      final tip = at(
-        p.position.x + front.x * 0.8,
-        p.position.y + front.y * 0.8,
-      );
-      final paint = Paint()
-        ..color = Colors.purpleAccent
-        ..strokeWidth = 3;
-      canvas.drawLine(c, tip, paint);
-      canvas.drawCircle(c, 7, paint);
-      _label(canvas, e.label, c + const Offset(10, 4), Colors.white);
-    }
-  }
-
-  void _label(Canvas canvas, String s, Offset at, Color color) {
-    final tp = TextPainter(
-      text: TextSpan(
-        text: s,
-        style: TextStyle(color: color, fontSize: 12),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    tp.paint(canvas, at);
-  }
-
-  @override
-  bool shouldRepaint(_PlanPainter old) => old._revision != _revision;
 }
 
 /// A small pan/tilt control for one mover, right next to its calibration,
