@@ -2,6 +2,7 @@ import 'package:dmx_engine/dmx_engine.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../controls/channel_controls.dart';
+import '../focus/focus_calibration_sheet.dart';
 import '../rig_controller.dart';
 
 /// Manual control: pick a patched fixture and set every parameter it has.
@@ -106,6 +107,21 @@ class _FixtureControlPanelState extends State<FixtureControlPanel> {
             ],
           ),
         ),
+        if (rig.hasFocusChannel(entry.id)) ...[
+          OutlinedButton.icon(
+            key: const Key('focus-calibration'),
+            icon: Icon(
+              rig.autoFocusActive(entry.id)
+                  ? Icons.center_focus_strong
+                  : Icons.center_focus_weak,
+            ),
+            label: Text(
+              rig.autoFocusActive(entry.id) ? 'Auto focus on' : 'Focus setup',
+            ),
+            onPressed: () => showFocusCalibration(context, rig, entry.id),
+          ),
+          const SizedBox(width: 8),
+        ],
         OutlinedButton.icon(
           key: const Key('reset-fixture'),
           icon: const Icon(Icons.restart_alt),
