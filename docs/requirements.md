@@ -1,6 +1,6 @@
 # DJRizzDMX – High-Level Requirements
 
-Draft, Nov 30, 2026; events and venue model added Dec 4, 2026; feet, slider step arrows and pan/tilt limits, fixture groups, beat sync and AI Busk added Dec 4, 2026. The living version is the shared Claude Doc; this file is a snapshot for the repo.
+Draft, Nov 30, 2026; events and venue model added Dec 4, 2026; feet, slider step arrows and pan/tilt limits, fixture groups, beat sync and AI Busk added Dec 4, 2026; limit sweep test added Dec 5, 2026. The living version is the shared Claude Doc; this file is a snapshot for the repo.
 
 ## Purpose and scope
 
@@ -119,6 +119,7 @@ The app needs seven capabilities: patch, control, program, play back, sync to mu
 | Patch | Add a fixture from the built-in library, choose its DMX mode, set universe (1 or 2) + start address; warn on overlapping addresses. Two universes in v1, each mapped to its own output port (e.g. ODE Mk3 ports 1 and 2), with a DMX monitor per universe | Must |
 | Patch | Fixture groups (e.g. "Movers", "Uplights") and a visual stage layout for selecting fixtures. Groups are ordered (order drives chases, phase spread and fans), a fixture can be in many groups, starting groups are suggested from the patch, and odd/even and left/right sub-groups are one tap away (see Fixture groups and group effects) | Must |
 | Patch | Invert/swap pan and tilt per fixture; pan/tilt soft limits per moving fixture (a min and max for pan and for tilt) so beams stay off the audience, enforced on the DMX output, in scenes and in aiming (see Pan and tilt limits) | Must |
+| Patch | Sweep test for limits: while trimming an axis, the fixture sweeps back and forth between that axis's limits so the user sees the travel on the real light | Must |
 | Patch | Curved limits: the allowed tilt range varies with the pan angle, e.g. tilt further down over the stage than over the crowd | Should (later) |
 | Live control | Programmer with attribute pickers: intensity, colour (RGB picker mapped to each fixture's emitters or colour wheel), position (XY pad), gobo, prism, focus, zoom, strobe | Must |
 | Live control | Every slider has − and + arrow buttons that step it by one unit (hold to repeat): 1% for intensity, levels and the grand master, 1 DMX value for raw channels (the coarse byte on 16-bit channels), 1° for pan and tilt and for each end of a limit | Must |
@@ -247,6 +248,7 @@ Each moving fixture can have soft limits that keep the head inside a safe area, 
 - Enforced in the engine on every frame, whatever asks for the position: the programmer, a recalled scene, a raw value typed on the pan or tilt channel, or (later) effects and Auto Show. An axis nobody has set rests at its default and is clamped too, so a limited head never sits outside its limits.
 - The controls clamp as well, so the XY pad dot stops at the edge, and the pad shades the area the head may not enter.
 - Aiming at a point in the room only picks pan/tilt solutions inside the limits; if neither way round fits, the point counts as out of reach.
+- Sweep test while trimming: each axis has a Sweep button that moves the real head back and forth between that axis's current limits, so the user sees on the light how a trim changes the travel. It runs at a moderate, steady 120°/s (each pass takes at least 0.8 s) and pauses 0.4 s at each end so the head arrives and the end point is easy to judge. It follows the limits live as they are trimmed. The other axis holds where it is, and a dark fixture is opened to 50% so the beam shows (grand master and blackout still apply). The fixture's own programmer settings are not changed: stopping the sweep, turning the limits off or leaving the Patch page puts the head back where it was. One sweep runs at a time. A running group position effect on the same fixture would override it.
 
 Curved limits (later): for different pan angles, different tilt limits. For example, allow the beam down onto the floor while it points at the stage, but keep it above head height while it points at the dance floor. The model is ready for this:
 
