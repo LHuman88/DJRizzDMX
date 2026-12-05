@@ -492,7 +492,7 @@ class FixturePlacement {
 }
 
 /// Beam footprint helpers for keeping gobos tight as throw distance
-/// changes. Zoom and focus DMX calibration per fixture is future work.
+/// changes. Per-fixture focus against throw is in `focus/focus_model.dart`.
 abstract final class BeamMath {
   /// Diameter of the spot a beam of [beamAngleDeg] makes at [distance].
   static double spotDiameter(double beamAngleDeg, double distance) =>

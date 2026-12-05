@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:dmx_engine/dmx_engine.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../focus/focus_calibration_sheet.dart';
 import '../rig_controller.dart';
 import '../units.dart';
 import '../venue3d/venue_view_3d.dart';
@@ -774,6 +775,13 @@ class _PlacementCard extends StatelessWidget {
                       onPressed: () => rig.pointAlongHeading(id),
                       child: const Text('Check: point along heading'),
                     ),
+                    if (rig.hasFocusChannel(id))
+                      FilledButton.tonalIcon(
+                        key: Key('focus-cal-open:$id'),
+                        icon: const Icon(Icons.center_focus_strong),
+                        onPressed: () => showFocusCalibration(context, rig, id),
+                        label: const Text('Focus'),
+                      ),
                   ],
                 ),
                 const SizedBox(height: 8),

@@ -162,6 +162,8 @@ class DmxEngine {
         state.effects.bpm = bpm.clamp(20, 300).toDouble();
       case ResyncBeat(:final bar):
         state.effects.resync(bar: bar);
+      case SetAutoFocus(:final venue, :final fixtures):
+        state.autoFocus.set(venue, fixtures);
       case SetGroupMaster(:final groupId, :final fixtureIds, :final level):
         state.effects.setMaster(groupId, fixtureIds, level);
     }

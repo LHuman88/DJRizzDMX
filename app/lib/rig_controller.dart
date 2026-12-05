@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dmx_engine/dmx_engine.dart';
@@ -452,6 +453,7 @@ class RigController extends ChangeNotifier {
     final ids = [for (final e in _patch) e.id];
     _groups = [for (final g in _groups) g.prunedTo(ids)];
     engine.send(SetPatch(_patch));
+    _sendAutoFocus();
     // The engine drops state for removed fixtures but keeps the rest; resend
     // so a fixture that changed mode picks up channels it didn't have.
     for (final e in _patch) {
@@ -755,6 +757,7 @@ class RigController extends ChangeNotifier {
 
   void setVenue(Venue v) {
     venue = v;
+    _sendAutoFocus();
     _eventChanged();
   }
 
@@ -765,6 +768,7 @@ class RigController extends ChangeNotifier {
     } else {
       _placements[id] = p;
     }
+    _sendAutoFocus();
     _eventChanged();
   }
 
@@ -874,6 +878,256 @@ class RigController extends ChangeNotifier {
     if (p == null) return;
     final dt = 90 / p.tiltRangeDeg * (p.tiltReversed ? -1 : 1);
     setPanTilt(id, p.panZero, (p.tiltZero + dt).clamp(0.0, 1.0));
+  }
+
+  // ---- Focus calibration and auto focus ----
+
+  /// What the app remembers about each physical fixture (by fixture id),
+  /// whatever the venue: focus models and auto focus settings.
+  FixtureCalibrationBook calibration = FixtureCalibrationBook();
+
+  /// Where [calibration] is saved; null keeps it in memory (tests).
+  File? calibrationFile;
+
+  /// Fixtures being focused by hand right now (calibration open), so auto
+  /// focus leaves their focus channel alone.
+  final Set<String> _focusingByHand = {};
+
+  /// Loads the calibration book from [file] (once, at startup, before the
+  /// first event loads).
+  Future<void> loadCalibration(File file) async {
+    calibrationFile = file;
+    calibration = await FixtureCalibrationBook.load(file);
+    _sendAutoFocus();
+    notifyListeners();
+  }
+
+  Future<void> _saveCalibration() async {
+    final f = calibrationFile;
+    if (f == null) return;
+    try {
+      await calibration.save(f);
+    } catch (_) {
+      // Never stop the show over a settings write.
+    }
+  }
+
+  /// The optics of fixture [id] (focus, zoom, gobo wheels, prisms, frost),
+  /// or null if its mode has no focus channel.
+  FocusOptics? focusOptics(String id) {
+    final e = entry(id);
+    return e == null ? null : FocusOptics.of(resolved(e));
+  }
+
+  /// True if fixture [id] has a focus channel, so focus calibration and
+  /// auto focus apply to it.
+  bool hasFocusChannel(String id) => focusOptics(id) != null;
+
+  /// Fixture [id]'s calibration, if it was made on the profile it is
+  /// patched as now.
+  FixtureCalibration? calibrationOf(String id) {
+    final e = entry(id);
+    return e == null ? null : calibration.of(id, e.profileKey);
+  }
+
+  /// Fixture [id]'s focus model (empty if not calibrated yet).
+  FocusModel focusModel(String id) =>
+      calibrationOf(id)?.focus ??
+      FocusModel(profileKey: entry(id)?.profileKey ?? '');
+
+  /// What auto focus is doing on fixture [id] now, from the engine.
+  AutoFocusReading? autoFocusReading(String id) => snapshot?.autoFocus[id];
+
+  /// True when auto focus is driving fixture [id]'s focus channel.
+  bool autoFocusActive(String id) {
+    final c = calibrationOf(id);
+    return c != null &&
+        c.autoFocus &&
+        !c.focus.isEmpty &&
+        _placements[id] != null &&
+        !_focusingByHand.contains(id);
+  }
+
+  /// The guided calibration steps for fixture [id] in this venue.
+  FocusCalibrationPlan? focusPlan(String id) {
+    final o = focusOptics(id);
+    if (o == null) return null;
+    return FocusCalibrationPlan.build(
+      o,
+      placement: _placements[id],
+      venue: venue,
+      limits: entry(id)?.limits ?? PanTiltLimits.none,
+    );
+  }
+
+  /// How far fixture [id]'s beam travels from where its head points now
+  /// (its manual pan/tilt) to the surface it lands on, in metres. Null
+  /// without a placement, or if the beam leaves the room.
+  SurfaceHit? beamHit(String id) {
+    final p = _placements[id];
+    if (p == null) return null;
+    final h = headPosition(id);
+    return p.hit(venue, h.pan, h.tilt);
+  }
+
+  /// Stops auto focus on fixture [id] while the user focuses it by hand.
+  void beginHandFocus(String id) {
+    if (_focusingByHand.add(id)) {
+      _sendAutoFocus();
+      notifyListeners();
+    }
+  }
+
+  /// Hands fixture [id]'s focus back to auto focus.
+  void endHandFocus(String id) {
+    if (_focusingByHand.remove(id)) {
+      _sendAutoFocus();
+      notifyListeners();
+    }
+  }
+
+  /// Sets fixture [id]'s focus channel (0–1, fine byte included).
+  void setFocus(String id, double value) {
+    final o = focusOptics(id);
+    if (o == null) return;
+    final b = o.focusBytes(value);
+    setRaw(id, o.focusChannel, b.coarse, fine: o.focusHasFine ? b.fine : null);
+  }
+
+  /// Fixture [id]'s manual focus, 0–1 (the channel default if untouched).
+  double manualFocus(String id) {
+    final o = focusOptics(id);
+    if (o == null) return 0;
+    return o.focusOf(_manualState(id));
+  }
+
+  /// What fixture [id]'s manual settings put in the beam, and its zoom.
+  OpticalState manualOptics(String id) =>
+      focusOptics(id)?.read(_manualState(id)) ?? const OpticalState();
+
+  FixtureState _manualState(String id) {
+    final m = manual(id);
+    return FixtureState(channels: Map.of(m.raw), fine: Map.of(m.fine));
+  }
+
+  /// Sets up fixture [id] for calibration [step]: aims it at the step's
+  /// target, sets zoom, puts in the step's gobo, prism or frost and takes
+  /// the rest out, and opens the dimmer if it is dark. Returns false if the
+  /// target can't be reached (the optics are still set).
+  bool prepareFocusStep(String id, FocusCalibrationStep step) {
+    final o = focusOptics(id);
+    if (o == null) return false;
+    beginHandFocus(id);
+    final set = o.setup(step.zoom, step.inBeam);
+    set.channels.forEach((k, v) => setRaw(id, k, v, fine: set.fine[k]));
+    if ((manual(id).intensity ?? 0) <= 0) setIntensity(id, 1);
+    final t = step.target;
+    return t == null || aimAt(id, t.point);
+  }
+
+  /// Saves the current focus of fixture [id] as sharp, for where its beam
+  /// lands now (or at [distance] metres, measured by hand, when it isn't
+  /// placed). Returns the saved point, or null without a throw distance.
+  FocusPoint? saveFocusPoint(String id, {double? distance, String? label}) {
+    final e = entry(id);
+    if (e == null || focusOptics(id) == null) return null;
+    final hit = beamHit(id);
+    final d = distance ?? hit?.distance;
+    if (d == null || d <= 0) return null;
+    final point = FocusPoint(
+      distance: d,
+      optics: manualOptics(id),
+      focus: manualFocus(id),
+      label: label ?? hit?.surface.name ?? 'Measured',
+      at: DateTime.now(),
+    );
+    _setFocusModel(id, focusModel(id).withPoint(point));
+    return point;
+  }
+
+  /// Removes calibration point [index] from fixture [id]'s model.
+  void deleteFocusPoint(String id, int index) {
+    final m = focusModel(id);
+    if (index < 0 || index >= m.points.length) return;
+    _setFocusModel(id, m.withoutPoint(index));
+  }
+
+  /// Forgets fixture [id]'s focus calibration.
+  void clearFocusModel(String id) {
+    if (calibration.fixtures.remove(id) != null) _calibrationChanged();
+  }
+
+  /// Gives fixture [to] a copy of [from]'s calibration (a unit renamed on
+  /// the Patch page, or a spare of the same model as a starting point).
+  bool copyCalibration(String from, String to) {
+    final src = calibration.fixtures[from];
+    final e = entry(to);
+    if (src == null || e == null || src.profileKey != e.profileKey) {
+      return false;
+    }
+    calibration.fixtures[to] = src;
+    _calibrationChanged();
+    return true;
+  }
+
+  /// Other fixtures' calibrations that could be copied to [id]: same
+  /// profile, with points.
+  List<String> calibrationSources(String id) {
+    final e = entry(id);
+    if (e == null) return const [];
+    return [
+      for (final c in calibration.fixtures.entries)
+        if (c.key != id &&
+            c.value.profileKey == e.profileKey &&
+            !c.value.focus.isEmpty)
+          c.key,
+    ];
+  }
+
+  void setAutoFocusEnabled(String id, bool on) {
+    final c = calibrationOf(id);
+    if (c == null) return;
+    calibration.fixtures[id] = c.copyWith(autoFocus: on);
+    _calibrationChanged();
+  }
+
+  /// Nudges fixture [id]'s auto focus by [trim] (0–1 of the channel).
+  void setFocusTrim(String id, double trim) {
+    final c = calibrationOf(id);
+    if (c == null) return;
+    calibration.fixtures[id] = c.copyWith(trim: trim.clamp(-0.25, 0.25));
+    _calibrationChanged();
+  }
+
+  void _setFocusModel(String id, FocusModel m) {
+    final c = calibration.fixtures[id];
+    calibration.fixtures[id] = c != null && c.profileKey == m.profileKey
+        ? c.copyWith(focus: m)
+        : FixtureCalibration(focus: m);
+    _calibrationChanged();
+  }
+
+  void _calibrationChanged() {
+    _sendAutoFocus();
+    unawaited(_saveCalibration());
+    // The event carries a copy, so it needs saving too.
+    _eventChanged();
+  }
+
+  void _sendAutoFocus() {
+    final fixtures = <String, AutoFocusFixture>{};
+    for (final e in _patch) {
+      final c = calibration.of(e.id, e.profileKey);
+      final p = _placements[e.id];
+      if (c == null || p == null || c.focus.isEmpty) continue;
+      fixtures[e.id] = AutoFocusFixture(
+        placement: p,
+        model: c.focus,
+        enabled: c.autoFocus && !_focusingByHand.contains(e.id),
+        trim: c.trim,
+      );
+    }
+    engine.send(SetAutoFocus(venue, fixtures));
   }
 
   // ---- Groups ----
@@ -1333,8 +1587,17 @@ class RigController extends ChangeNotifier {
     scenes: _scenes,
     groups: _groups,
     effects: _effectPresets,
-    extensions: _extensions,
+    extensions: _extensionsWithCalibration(),
   );
+
+  Map<String, dynamic> _extensionsWithCalibration() {
+    final copy = calibration.toEventJson(_patch.map((e) => e.id));
+    return {
+      for (final e in _extensions.entries)
+        if (e.key != FixtureCalibrationBook.eventKey) e.key: e.value,
+      if (copy.isNotEmpty) FixtureCalibrationBook.eventKey: copy,
+    };
+  }
 
   /// Replaces the rig with [event]. If its patch doesn't validate against
   /// this app's fixture library, nothing changes and the problems are
@@ -1375,6 +1638,14 @@ class RigController extends ChangeNotifier {
     _extensions = event.extensions;
     output = event.output;
     engine.setOutputs(output.configs);
+    // A file from another computer brings calibrations this one lacks.
+    if (calibration.adoptMissing(
+      event.extensions[FixtureCalibrationBook.eventKey],
+    )) {
+      unawaited(_saveCalibration());
+    }
+    _focusingByHand.clear();
+    _sendAutoFocus();
     this.dirty = dirty;
     revision++;
     notifyListeners();

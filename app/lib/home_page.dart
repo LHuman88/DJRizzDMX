@@ -104,6 +104,15 @@ class _HomePageState extends State<HomePage> {
         return;
       }
       final rig = RigController(engine);
+      // Fixture calibrations (focus models) belong to this computer and
+      // the physical lights, not to an event; load them before the first
+      // event so auto focus is ready when it opens.
+      final calDir = widget.settingsDir;
+      if (calDir != null) {
+        await rig.loadCalibration(
+          File('${calDir.path}/fixture-calibration.json'),
+        );
+      }
       EventStore? store;
       try {
         store = await widget.openStore?.call();

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import '../busk/busk.dart';
 import '../effects/effect_layer.dart';
+import '../focus/auto_focus.dart';
 import 'patch.dart';
 import 'profile.dart';
 
@@ -102,6 +103,10 @@ class ShowState {
   /// programmer state at render time.
   final EffectLayer effects = EffectLayer();
 
+  /// Per-fixture focus models, applied last so focus follows wherever
+  /// effects and AI Busk move the beam.
+  final AutoFocusRig autoFocus = AutoFocusRig();
+
   FixtureState stateOf(String fixtureId) =>
       fixtures.putIfAbsent(fixtureId, FixtureState.new);
 }
@@ -127,6 +132,7 @@ class Renderer {
       final base = state.fixtures[fixture.id] ?? FixtureState();
       var s = state.effects.resolve(fixture, base);
       if (busk != null) s = busk.apply(fixture, s);
+      if (!state.autoFocus.isIdle) s = state.autoFocus.apply(fixture, s);
       renderFixture(fixture, s, master, frame);
     }
     state.universeOverrides.forEach((u, values) {
@@ -210,27 +216,7 @@ class Renderer {
     final limited = !limits.isNone && (panCh != null || tiltCh != null);
     final positionKeys = <String>{};
     if (limited) {
-      double position(ChannelDef? c, double? set, bool invert) {
-        if (c != null && s.channels.containsKey(c.key)) {
-          // A raw value on the pan or tilt channel is a position too.
-          final coarse = s.channels[c.key]!.clamp(0, 255);
-          final out = hasFine.contains(c.key)
-              ? ((coarse << 8) | (s.fine[c.key] ?? 0).clamp(0, 255)) / 65535
-              : coarse / 255;
-          return invert ? 1 - out : out;
-        }
-        if (set != null) return set.clamp(0.0, 1.0);
-        if (c == null) return 0.5;
-        // The default byte with a zero fine byte, as an unlimited head sends.
-        return hasFine.contains(c.key)
-            ? (c.defaultValue << 8) / 65535
-            : c.defaultValue / 255;
-      }
-
-      final p = limits.clamp(
-        position(panCh, s.pan, fixture.invertPan),
-        position(tiltCh, s.tilt, fixture.invertTilt),
-      );
+      final p = headPosition(fixture, s)!;
       if (panCh != null) {
         norm[panCh.key] = fixture.invertPan ? 1 - p.pan : p.pan;
         positionKeys.add(panCh.key);
@@ -301,6 +287,48 @@ class Renderer {
       }
       frame[index] = slot.byte == 0 ? coarse : fine;
     }
+  }
+
+  /// Where [s] puts [fixture]'s head, in programmer units (0–1, before
+  /// invert) and inside its soft limits: a raw pan/tilt channel value wins,
+  /// then the programmer's pan/tilt, then the channel default. Null for a
+  /// fixture without pan and tilt.
+  static ({double pan, double tilt})? headPosition(
+    PatchedFixture fixture,
+    FixtureState s,
+  ) {
+    ChannelDef? panCh, tiltCh;
+    final hasFine = <String>{};
+    for (final slot in fixture.mode.slots) {
+      if (slot == null) continue;
+      if (slot.byte > 0) hasFine.add(slot.channel.key);
+      if (slot.channel.role == ChannelRole.pan) panCh ??= slot.channel;
+      if (slot.channel.role == ChannelRole.tilt) tiltCh ??= slot.channel;
+    }
+    if (panCh == null && tiltCh == null) return null;
+    double position(ChannelDef? c, double? set, bool invert) {
+      if (c != null && s.channels.containsKey(c.key)) {
+        // A raw value on the pan or tilt channel is a position too.
+        final coarse = s.channels[c.key]!.clamp(0, 255);
+        final out = hasFine.contains(c.key)
+            ? ((coarse << 8) | (s.fine[c.key] ?? 0).clamp(0, 255)) / 65535
+            : coarse / 255;
+        return invert ? 1 - out : out;
+      }
+      if (set != null) return set.clamp(0.0, 1.0);
+      if (c == null) return 0.5;
+      // The default byte with a zero fine byte, as an unlimited head sends.
+      return hasFine.contains(c.key)
+          ? (c.defaultValue << 8) / 65535
+          : c.defaultValue / 255;
+    }
+
+    final pan = position(panCh, s.pan, fixture.invertPan);
+    final tilt = position(tiltCh, s.tilt, fixture.invertTilt);
+    final limits = fixture.limits;
+    if (limits.isNone) return (pan: pan, tilt: tilt);
+    final p = limits.clamp(pan, tilt);
+    return (pan: p.pan, tilt: p.tilt);
   }
 
   static Rgb? _wheelSlotColor(FixtureProfile profile, Capability cap) {

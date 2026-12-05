@@ -92,6 +92,12 @@ class LiveInfo {
         },
     };
     final sources = rig.driversOf(entry.id, changes: changes);
+    final focus = rig.focusOptics(entry.id)?.focusChannel;
+    if (focus != null &&
+        control.channels.any((c) => c.key == focus) &&
+        rig.autoFocusReading(entry.id) != null) {
+      sources.insert(0, 'Auto focus');
+    }
     return LiveInfo(
       driven: true,
       sources: sources.isEmpty ? const ['another source'] : sources,

@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import '../output/sinks.dart';
 import 'commands.dart';
 import 'engine.dart';
+import '../focus/auto_focus.dart';
 import 'output_layers.dart';
 
 /// Where to send DMX. Plain data, so it can cross into the engine isolate,
@@ -73,6 +74,7 @@ class EngineSnapshot {
     this.bpm = 120,
     this.runningEffects = const [],
     this.layers = const {},
+    this.autoFocus = const {},
   });
 
   final Map<int, Uint8List> frames;
@@ -92,6 +94,9 @@ class EngineSnapshot {
   /// Fixtures whose output something other than the programmer is
   /// changing: effects, group masters, busk flash and strobe.
   final Map<String, List<FixtureLayer>> layers;
+
+  /// What auto focus is doing per fixture id: throw distance and focus.
+  final Map<String, AutoFocusReading> autoFocus;
 }
 
 class OutputStatus {
@@ -195,6 +200,7 @@ class EngineHost implements EngineConnection {
         bpm: engine.state.effects.bpm,
         runningEffects: engine.state.effects.running.keys.toList(),
         layers: engine.layers,
+        autoFocus: Map.of(engine.state.autoFocus.readings),
       ));
     });
     await for (final message in inbox) {

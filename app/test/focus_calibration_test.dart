@@ -1,0 +1,175 @@
+import 'dart:io';
+
+import 'package:dmx_engine/dmx_engine.dart';
+import 'package:djrizzdmx/rig_controller.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'event_test.dart' show rigOf;
+import 'widget_test.dart' show FakeConnection, pumpApp, refresh;
+
+/// Focus Hybrid on a stand at the DJ booth, front facing the room.
+const placement = FixturePlacement(
+  position: Vec3(-1.5, 0, 1.6),
+  orientation: FixtureOrientation.upright(),
+);
+
+/// Focus channel offset in the Focus Hybrid's 25ch mode.
+const focusAt = 17;
+
+void main() {
+  group('RigController focus calibration', () {
+    late FakeConnection fake;
+    late RigController rig;
+
+    setUp(() {
+      fake = FakeConnection();
+      rig = RigController(fake);
+      rig.setPlacement('focus-1', placement);
+    });
+    tearDown(() => rig.dispose());
+
+    test('only fixtures with a focus channel take part', () {
+      expect(rig.hasFocusChannel('focus-1'), isTrue);
+      expect(rig.hasFocusChannel('beam-1'), isTrue);
+      expect(rig.hasFocusChannel('spot-1'), isTrue);
+      expect(rig.hasFocusChannel('par-1'), isFalse);
+    });
+
+    test('guided steps build a model that then drives focus', () {
+      final plan = rig.focusPlan('focus-1')!;
+      expect(plan.hasThrowRange, isTrue);
+
+      // Step 1 and 2: near and far, focused by hand.
+      final near = plan.steps[0], far = plan.steps[1];
+      expect(rig.prepareFocusStep('focus-1', near), isTrue);
+      expect(rig.manualOptics('focus-1').sameSetup(near.optics), isTrue);
+      expect(rig.autoFocusActive('focus-1'), isFalse);
+      rig.setFocus('focus-1', 0.8);
+      final p1 = rig.saveFocusPoint('focus-1')!;
+      expect(p1.distance, closeTo(plan.near!.distance, 1e-6));
+
+      expect(rig.prepareFocusStep('focus-1', far), isTrue);
+      rig.setFocus('focus-1', 0.4);
+      rig.saveFocusPoint('focus-1');
+      expect(near.isDone(rig.focusModel('focus-1')), isTrue);
+      expect(far.isDone(rig.focusModel('focus-1')), isTrue);
+
+      // Hand focus back: the engine now focuses for wherever the head is.
+      rig.endHandFocus('focus-1');
+      expect(rig.autoFocusActive('focus-1'), isTrue);
+      rig.aimAt('focus-1', plan.near!.point.point);
+      fake.publish();
+      final atNear = fake.engine.frames[1]![focusAt];
+      expect(atNear, closeTo(0.8 * 255, 1));
+      rig.aimAt('focus-1', plan.far!.point.point);
+      fake.publish();
+      expect(fake.engine.frames[1]![focusAt], closeTo(0.4 * 255, 1));
+
+      expect(fake.engine.state.autoFocus.readings['focus-1'], isNotNull);
+
+      rig.setAutoFocusEnabled('focus-1', false);
+      fake.publish();
+      expect(fake.engine.state.autoFocus.readings, isEmpty);
+    });
+
+    test('without a placement, a measured distance is used', () {
+      rig.setPlacement('spot-1', null);
+      rig.setFocus('spot-1', 0.5);
+      expect(rig.saveFocusPoint('spot-1'), isNull);
+      final p = rig.saveFocusPoint('spot-1', distance: 6);
+      expect(p!.distance, 6);
+      expect(rig.focusModel('spot-1').points, hasLength(1));
+    });
+
+    test('calibration is kept per fixture, outside the event', () async {
+      final dir = await Directory.systemTemp.createTemp('focus');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/fixture-calibration.json');
+      await rig.loadCalibration(file);
+      rig.setFocus('focus-1', 0.6);
+      rig.saveFocusPoint('focus-1', distance: 5);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(file.existsSync(), isTrue);
+
+      // A new venue and a new event: the model is still there.
+      final rig2 = RigController(FakeConnection());
+      addTearDown(rig2.dispose);
+      await rig2.loadCalibration(file);
+      rig2.loadEvent(
+        ShowEvent(fixtures: [for (final e in rig.patch) EventFixture(e)]),
+      );
+      expect(rig2.focusModel('focus-1').points.single.focus, closeTo(0.6, .01));
+
+      // The event carries a copy for another computer.
+      final event = rig.toEvent();
+      expect(
+        event.extensions[FixtureCalibrationBook.eventKey],
+        contains('focus-1'),
+      );
+      final rig3 = RigController(FakeConnection());
+      addTearDown(rig3.dispose);
+      rig3.loadEvent(
+        const EventCodec().decode(const EventCodec().encode(event)),
+      );
+      expect(rig3.focusModel('focus-1').points, hasLength(1));
+    });
+
+    test('a model never applies to a fixture of another type', () {
+      rig.setFocus('focus-1', 0.6);
+      rig.saveFocusPoint('focus-1', distance: 5);
+      final patch = [
+        for (final e in rig.patch)
+          e.id == 'focus-1'
+              ? e.copyWith(profileKey: Fixtures.hydroSpot1, mode: '22ch')
+              : e,
+      ];
+      // Moves the spot out of the way so the new one fits.
+      rig.applyPatch([
+        for (final e in patch)
+          if (e.id != 'spot-1') e,
+      ]);
+      expect(rig.focusModel('focus-1').isEmpty, isTrue);
+    });
+  });
+
+  testWidgets('Control page opens focus calibration and saves a point', (
+    tester,
+  ) async {
+    final fake = await pumpApp(tester);
+    final rig = rigOf(tester);
+    rig.setPlacement('focus-1', placement);
+    await tester.tap(find.byKey(const Key('nav:Control')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('focus-calibration')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('focus-cal:focus-1')), findsOneWidget);
+
+    final go = find.byKey(const Key('focus-step-go:focus-1:base-near'));
+    await tester.ensureVisible(go);
+    await tester.tap(go);
+    await tester.pumpAndSettle();
+    expect(rig.manual('focus-1').raw['Rotating Gobo Wheel'], isNot(0));
+
+    final up = find.byKey(const Key('focus:focus-1:+'));
+    await tester.ensureVisible(up);
+    await tester.tap(up);
+    await tester.pump();
+    final save = find.byKey(const Key('focus-save:focus-1'));
+    await tester.ensureVisible(save);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(rig.focusModel('focus-1').points, hasLength(1));
+    expect(find.byKey(const Key('focus-point:focus-1:0')), findsOneWidget);
+
+    // While open, focus is by hand; closing hands it back.
+    await refresh(tester, fake);
+    expect(rig.autoFocusActive('focus-1'), isFalse);
+    Navigator.of(tester.element(find.byKey(const Key('focus-cal:focus-1'))))
+        .pop();
+    await tester.pumpAndSettle();
+    expect(rig.autoFocusActive('focus-1'), isTrue);
+    expect(find.text('Auto focus on'), findsOneWidget);
+  });
+}

@@ -42,6 +42,7 @@ class FakeConnection implements EngineConnection {
         maxLateMicros: 0,
         skipped: 0,
         layers: engine.layers,
+        autoFocus: Map.of(engine.state.autoFocus.readings),
       ),
     );
   }
