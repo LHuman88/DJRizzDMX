@@ -93,7 +93,9 @@ class Venue3DViewState extends State<Venue3DView> {
   Size _size = Size.zero;
   Object? _framedFor;
   _Preset _preset = _Preset.orbit;
-  final _layers = {...VenueMarkerKind.values};
+  // Focus targets sit next to the aim targets, so they start hidden and
+  // the Focus layer toggle shows them.
+  final _layers = {VenueMarkerKind.aim, VenueMarkerKind.calibrate};
   bool _beams = true;
   bool _move = false;
   double _lastScale = 1;

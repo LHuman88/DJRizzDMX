@@ -94,9 +94,8 @@ class _VenuePageState extends State<VenuePage> {
 
   /// The buttons floating in the 3D view.
   ///
-  /// Focus calibration plugs in here: add markers of kind
-  /// [VenueMarkerKind.focus] (for example one per aim point for each mover
-  /// with a focus channel) and the view shows a Focus layer for them.
+  /// The selected mover also gets [VenueMarkerKind.focus] targets, one per
+  /// aim point it can reach, that open focus calibration for that throw.
   List<VenueMarker> _markers() {
     final markers = <VenueMarker>[
       for (final a in rig.venue.aimTestPoints)
@@ -183,6 +182,44 @@ class _VenuePageState extends State<VenuePage> {
           at: reach * 1.8,
         ),
       ]);
+      // Focus calibration targets: each aim point the mover can reach,
+      // nudged towards it so it doesn't sit on the aim button. Tapping
+      // aims there and opens focus calibration for that throw.
+      if (rig.hasFocusChannel(id)) {
+        final plan = rig.focusPlan(id);
+        final model = rig.focusModel(id);
+        final next = plan?.remaining(model).firstOrNull?.target?.id;
+        for (final a in rig.venue.aimTestPoints) {
+          final aim = p.aimAt(a.point, limits: sel.limits);
+          final hit = aim == null ? null : p.hit(rig.venue, aim.pan, aim.tilt);
+          if (hit == null) continue;
+          final back = p.position - a.point;
+          final nudge = back.length < 1e-6
+              ? Vec3.zero
+              : back * (math.min(0.35, back.length / 4) / back.length);
+          markers.add(
+            VenueMarker(
+              id: 'focus:${a.id}',
+              label:
+                  'Focus at ${a.label} '
+                  '(${toFeet(hit.distance).toStringAsFixed(0)} $lengthUnit)'
+                  '${next == a.id ? ': next calibration step' : ''}',
+              glyph: 'F',
+              point: a.point + nudge,
+              anchor: p.position,
+              kind: VenueMarkerKind.focus,
+              active: next == a.id,
+              onTap: () => showFocusCalibration(
+                context,
+                rig,
+                id,
+                target: a.point,
+                targetLabel: a.label,
+              ),
+            ),
+          );
+        }
+      }
     }
     return markers;
   }

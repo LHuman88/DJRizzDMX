@@ -172,4 +172,27 @@ void main() {
     expect(rig.autoFocusActive('focus-1'), isTrue);
     expect(find.text('Auto focus on'), findsOneWidget);
   });
+
+  testWidgets('3D venue focus targets open calibration aimed there', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    final rig = rigOf(tester);
+    rig.setPlacement('focus-1', placement);
+    await tester.tap(find.byKey(const Key('nav:Venue')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('v3d-fixture:focus-1')));
+    await tester.pumpAndSettle();
+    final layer = find.byKey(const Key('v3d-layer:focus'));
+    expect(layer, findsOneWidget);
+    if (find.byKey(const Key('v3d-focus:focus:floor')).evaluate().isEmpty) {
+      await tester.tap(layer);
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(find.byKey(const Key('v3d-focus:focus:floor')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('focus-cal:focus-1')), findsOneWidget);
+    expect(rig.beamHit('focus-1')!.surface.id, 'floor');
+    expect(rig.autoFocusActive('focus-1'), isFalse);
+  });
 }
