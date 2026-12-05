@@ -60,8 +60,12 @@ class MusicState {
   /// 0–3: the beat's place in the bar, 0 = downbeat.
   int get beatInBar => (beatCount - downbeatOffset) % 4;
 
+  /// Confidence needed before the tempo drives the lights. Steady music
+  /// scores 0.3–0.8; noise, speech and random hits stay under about 0.12.
+  static const lockConfidence = 0.2;
+
   /// True when the tempo is confident enough to drive the lights.
-  bool get locked => bpm > 0 && confidence >= 0.35 && !silent;
+  bool get locked => bpm > 0 && confidence >= lockConfidence && !silent;
 
   /// Energy as a 1–5 level, the scale AI Busk sections use.
   int get energyLevel => (1 + (energy.clamp(0.0, 1.0) * 4)).round();

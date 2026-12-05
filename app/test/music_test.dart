@@ -54,6 +54,20 @@ class FakeAudio implements AudioInput {
   Future<void> stop() async => started = false;
 }
 
+/// Plays back queued reads: an error, then audio at the device's own rate.
+class QueueAudio extends FakeAudio {
+  QueueAudio(this.reads);
+  final List<Object> reads;
+
+  @override
+  Future<AudioChunk> read() async {
+    if (reads.isEmpty) return AudioChunk(Float32List(0), 44100);
+    final r = reads.removeAt(0);
+    if (r is Error) throw r;
+    return r as AudioChunk;
+  }
+}
+
 class NoSong implements SystemNowPlaying {
   @override
   Future<NowPlaying?> get() async => null;
@@ -140,6 +154,38 @@ void main() {
     music.setHalfDouble(2);
     expect(music.bpm, closeTo(248, 4));
     await sub.cancel();
+    music.dispose();
+  });
+
+  test('a failed read clears, and the device rate is used', () async {
+    final samples = kicks(117, 12, rate: 44100);
+    final reads = <Object>[RangeError.value(44)];
+    for (var i = 0; i < samples.length; i += 22050) {
+      reads.add(
+        AudioChunk(
+          Float32List.fromList(
+            samples.sublist(i, min(samples.length, i + 22050)),
+          ),
+          44100,
+        ),
+      );
+    }
+    final music = MusicController(
+      settings: AppSettings(),
+      audio: QueueAudio(reads),
+      system: NoSong(),
+    );
+    await music.listen(AudioSourceKind.loopback);
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(music.audioError, isNull);
+    while (reads.isNotEmpty) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    // The fake starts at 48 kHz; the chunks say 44.1 kHz.
+    expect(music.state.bpm, closeTo(117, 2));
+    expect(music.isLocked, isTrue);
+    await music.stopListening(remember: false);
     music.dispose();
   });
 

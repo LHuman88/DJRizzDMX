@@ -115,12 +115,18 @@ void FlutterWindow::RegisterMusicChannels() {
             result->Error("audio", error);
           }
         } else if (method == "read") {
+          // An empty float list is left out: Flutter's Dart decoder aligns
+          // to 4 bytes even for an empty list, which runs past the end of
+          // the message when the list comes last ("Value not in range").
+          std::vector<float> samples = audio_.Read();
           EncodableMap out{
-              {EncodableValue("samples"), EncodableValue(audio_.Read())},
               {EncodableValue("sampleRate"),
                EncodableValue(audio_.sample_rate())},
               {EncodableValue("running"), EncodableValue(audio_.running())},
           };
+          if (!samples.empty()) {
+            out[EncodableValue("samples")] = EncodableValue(std::move(samples));
+          }
           std::string error = audio_.TakeError();
           if (!error.empty()) {
             out[EncodableValue("error")] = EncodableValue(error);

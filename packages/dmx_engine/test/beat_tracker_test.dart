@@ -70,6 +70,44 @@ void main() {
     });
   }
 
+  test('noise and random hits never lock', () {
+    const sr = 44100.0;
+    final n = (sr * 20).round();
+    final rnd = Random(7);
+    final white = Float64List(n);
+    for (var i = 0; i < n; i++) {
+      white[i] = 0.3 * (rnd.nextDouble() * 2 - 1);
+    }
+    final hits = Float64List(n);
+    for (var k = 0; k < 80; k++) {
+      final i0 = rnd.nextInt(n);
+      for (var i = 0; i < 4000 && i0 + i < n; i++) {
+        hits[i0 + i] += 0.6 * exp(-i / 600) * sin(i * 0.01);
+      }
+    }
+    for (var i = 0; i < n; i++) {
+      hits[i] += 0.01 * (rnd.nextDouble() * 2 - 1);
+    }
+    for (final sound in [white, hits]) {
+      final t = BeatTracker(sampleRate: sr);
+      for (var i = 0; i < n; i += 441) {
+        t.addSamples(Float64List.sublistView(sound, i, min(n, i + 441)));
+        if (i > sr * 6) {
+          expect(t.state.locked, isFalse,
+              reason: 'confidence ${t.state.confidence}');
+        }
+      }
+    }
+  });
+
+  test('locks on a 44.1 kHz device too', () {
+    final (samples, _) = synthLoop(bpm: 117, seconds: 12, sampleRate: 44100);
+    final t = BeatTracker(sampleRate: 44100);
+    feed(t, samples, chunk: 882);
+    expect(t.state.locked, isTrue);
+    expect(t.state.bpm, closeTo(117, 117 * 0.015));
+  });
+
   test('silence gives no beats and reports silent', () {
     final tracker = BeatTracker();
     final beats = feed(tracker, Float64List(48000 * 6));

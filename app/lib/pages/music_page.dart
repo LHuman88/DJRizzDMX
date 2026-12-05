@@ -192,7 +192,18 @@ class _BeatCardState extends State<_BeatCard> {
                 style: Theme.of(context).textTheme.displayMedium,
               ),
             ),
-            const Text('BPM'),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('BPM'),
+                if (m.listening && s.bpm > 0)
+                  Text(
+                    'Confidence ${(s.confidence * 100).round()}%',
+                    key: const Key('beat-confidence'),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+              ],
+            ),
             const Spacer(),
             for (var i = 0; i < 4; i++)
               Container(

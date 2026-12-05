@@ -123,7 +123,7 @@ class MusicController extends ChangeNotifier {
         id: deviceId,
         loopback: kind == AudioSourceKind.loopback,
       );
-      _tracker = BeatTracker(sampleRate: rate.toDouble());
+      _tracker = BeatTracker(sampleRate: rate > 0 ? rate.toDouble() : 48000);
       source = kind;
       _lastRead = DateTime.now();
       _audioTimer = Timer.periodic(
@@ -164,9 +164,19 @@ class MusicController extends ChangeNotifier {
         await stopListening(remember: false);
         return;
       }
-      if (chunk.samples.isNotEmpty) _process(chunk.samples);
+      if (chunk.samples.isEmpty) return;
+      final t = _tracker;
+      if (t != null &&
+          chunk.sampleRate > 0 &&
+          chunk.sampleRate != t.sampleRate.round()) {
+        // The device's real rate: tempo and beat timing depend on it.
+        _tracker = BeatTracker(sampleRate: chunk.sampleRate.toDouble());
+      }
+      if (audioError != null) audioError = null;
+      _process(chunk.samples);
     } catch (e) {
       audioError = '$e';
+      notifyListeners();
     } finally {
       _reading = false;
     }
