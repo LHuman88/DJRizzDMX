@@ -1,6 +1,7 @@
 import 'package:dmx_engine/dmx_engine.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../rig_controller.dart';
 import '../widgets/step_slider.dart';
 
 /// Sets a moving head's pan and tilt limits: one range per axis, each end
@@ -15,7 +16,15 @@ class PanTiltLimitsEditor extends StatelessWidget {
     required this.limits,
     required this.travel,
     required this.onChanged,
+    this.sweeping,
+    this.onSweep,
   });
+
+  /// The axis being swept on the real fixture right now, if any.
+  final SweepAxis? sweeping;
+
+  /// Starts a sweep on an axis, or with null stops it.
+  final ValueChanged<SweepAxis?>? onSweep;
 
   /// Fixture id, for keys.
   final String id;
@@ -57,7 +66,9 @@ class PanTiltLimitsEditor extends StatelessWidget {
         if (on) ...[
           Text(
             'The head never goes outside these, whatever the controls, '
-            'scenes or aiming ask for. Arrows move an end 1°.',
+            'scenes or aiming ask for. Arrows move an end 1°. Sweep moves '
+            'the real head back and forth between the two ends while you '
+            'trim, so you can see the travel.',
             style: text.bodySmall,
           ),
           _AxisRange(
@@ -66,6 +77,10 @@ class PanTiltLimitsEditor extends StatelessWidget {
             min: limits.panMin,
             max: limits.panMax,
             travelDeg: travel.pan,
+            sweeping: sweeping == SweepAxis.pan,
+            onSweep: onSweep == null
+                ? null
+                : (on) => onSweep!(on ? SweepAxis.pan : null),
             onChanged: (a, b) =>
                 onChanged(limits.copyWith(panMin: a, panMax: b)),
           ),
@@ -75,6 +90,10 @@ class PanTiltLimitsEditor extends StatelessWidget {
             min: limits.tiltMin,
             max: limits.tiltMax,
             travelDeg: travel.tilt,
+            sweeping: sweeping == SweepAxis.tilt,
+            onSweep: onSweep == null
+                ? null
+                : (on) => onSweep!(on ? SweepAxis.tilt : null),
             onChanged: (a, b) =>
                 onChanged(limits.copyWith(tiltMin: a, tiltMax: b)),
           ),
@@ -92,8 +111,12 @@ class _AxisRange extends StatelessWidget {
     required this.max,
     required this.travelDeg,
     required this.onChanged,
+    this.sweeping = false,
+    this.onSweep,
   });
 
+  final bool sweeping;
+  final ValueChanged<bool>? onSweep;
   final String id;
   final String label;
   final double min;
@@ -116,9 +139,29 @@ class _AxisRange extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const SizedBox(height: 8),
-        Text(
-          '$label ${deg(min)} to ${deg(max)} '
-          '(of ${travelDeg.round()}°)',
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                '$label ${deg(min)} to ${deg(max)} '
+                '(of ${travelDeg.round()}°)',
+              ),
+            ),
+            if (onSweep != null)
+              sweeping
+                  ? FilledButton.icon(
+                      key: Key('$id:sweep'),
+                      icon: const Icon(Icons.stop),
+                      label: const Text('Stop sweep'),
+                      onPressed: () => onSweep!(false),
+                    )
+                  : OutlinedButton.icon(
+                      key: Key('$id:sweep'),
+                      icon: const Icon(Icons.swap_horiz),
+                      label: Text('Sweep ${label.toLowerCase()}'),
+                      onPressed: () => onSweep!(true),
+                    ),
+          ],
         ),
         Row(
           children: [

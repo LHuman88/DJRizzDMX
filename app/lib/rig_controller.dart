@@ -23,6 +23,46 @@ Venue defaultVenue() => Venue.room(
 
 /// What the manual control pages have set on one fixture. Mirrors the
 /// engine's programmer state so sliders don't wait for a snapshot.
+/// Which axis a limit sweep moves.
+enum SweepAxis { pan, tilt }
+
+/// A limit sweep in progress: fixture [id] moving back and forth on [axis].
+typedef LimitSweep = ({String id, SweepAxis axis});
+
+/// The back-and-forth motion of a limit sweep, as a pure function of time
+/// so it can be tested without timers.
+///
+/// The head travels from [min] to [max] and back at [degPerSecond] (each
+/// pass takes at least [minPass]), and waits [dwell] at each end so a real
+/// head has time to arrive and the user can see exactly where it stops.
+/// [min] and [max] are 0–1 pan or tilt values; [travelDeg] is the axis's
+/// full travel in degrees.
+abstract final class SweepMotion {
+  static const degPerSecond = 120.0;
+  static const minPass = Duration(milliseconds: 800);
+  static const dwell = Duration(milliseconds: 400);
+
+  /// Seconds for one pass from one end to the other.
+  static double passSeconds(double min, double max, double travelDeg) {
+    final deg = (max - min).abs() * travelDeg;
+    final floor = minPass.inMicroseconds / 1e6;
+    final t = deg / degPerSecond;
+    return t < floor ? floor : t;
+  }
+
+  /// The value at [t] seconds after the sweep started, which began at [min].
+  static double at(double t, double min, double max, double travelDeg) {
+    final pass = passSeconds(min, max, travelDeg);
+    final hold = dwell.inMicroseconds / 1e6;
+    final cycle = 2 * (pass + hold);
+    final u = t % cycle;
+    if (u < hold) return min;
+    if (u < hold + pass) return min + (max - min) * (u - hold) / pass;
+    if (u < 2 * hold + pass) return max;
+    return max - (max - min) * (u - 2 * hold - pass) / pass;
+  }
+}
+
 class ManualState {
   double? intensity;
   double? pan;
@@ -221,6 +261,109 @@ class RigController extends ChangeNotifier {
     manual(id).intensity = v;
     engine.send(SetFixtureState(id, FixtureUpdate(intensity: v)));
     notifyListeners();
+  }
+
+  // ---- Limit sweep ----
+
+  /// How often a sweep sends a new position (the engine sends 40 frames a
+  /// second regardless).
+  static const sweepTick = Duration(milliseconds: 25);
+
+  /// The intensity a sweep opens a dark fixture to, so the beam is visible.
+  static const sweepIntensity = 0.5;
+
+  LimitSweep? _sweep;
+  Timer? _sweepTimer;
+  final Stopwatch _sweepClock = Stopwatch();
+
+  /// Time since the sweep started. Tests swap in a fake clock.
+  @visibleForTesting
+  Duration Function()? sweepElapsed;
+
+  /// The limit sweep running now, if any. One at a time.
+  LimitSweep? get sweep => _sweep;
+
+  /// Moves fixture [id] back and forth on [axis] between its current
+  /// limits, so the user can see on the real light how a trim changes the
+  /// travel. It follows the limits live as they are trimmed. The other
+  /// axis holds where it is, and a dark fixture is opened to 50% so the
+  /// beam shows. The fixture's own settings are not changed: [stopSweep]
+  /// puts it back exactly as it was.
+  void startSweep(String id, SweepAxis axis) {
+    if (entry(id) == null) return;
+    stopSweep(notify: false);
+    _sweep = (id: id, axis: axis);
+    _sweepClock
+      ..reset()
+      ..start();
+    _sweepTimer = Timer.periodic(sweepTick, (_) => _sweepStep());
+    _sweepStep();
+    notifyListeners();
+  }
+
+  /// Stops the sweep and returns the fixture to its own settings.
+  void stopSweep({bool notify = true}) {
+    final s = _sweep;
+    if (s == null) return;
+    _sweepTimer?.cancel();
+    _sweepTimer = null;
+    _sweepClock.stop();
+    _sweep = null;
+    if (entry(s.id) != null) {
+      final m = manual(s.id);
+      engine.send(
+        SetFixtureState(
+          s.id,
+          FixtureUpdate(
+            clear: const {
+              FixtureAttribute.intensity,
+              FixtureAttribute.pan,
+              FixtureAttribute.tilt,
+            },
+            intensity: m.intensity,
+            pan: m.pan,
+            tilt: m.tilt,
+          ),
+        ),
+      );
+    }
+    if (notify) notifyListeners();
+  }
+
+  void _sweepStep() {
+    final s = _sweep;
+    if (s == null) return;
+    final e = entry(s.id);
+    if (e == null || e.limits.isNone) {
+      stopSweep();
+      return;
+    }
+    final m = manual(s.id);
+    final travel = travelDeg(e);
+    final t =
+        (sweepElapsed?.call() ?? _sweepClock.elapsed).inMicroseconds / 1e6;
+    final limits = e.limits;
+    // Hold the other axis where it is (or at the middle of the travel).
+    var (pan, tilt) = (m.pan ?? 0.5, m.tilt ?? 0.5);
+    if (s.axis == SweepAxis.pan) {
+      final r = limits.panRange;
+      pan = SweepMotion.at(t, r.min, r.max, travel.pan);
+    } else {
+      final r = limits.tiltRangeAt(limits.clamp(pan, tilt).pan);
+      tilt = SweepMotion.at(t, r.min, r.max, travel.tilt);
+    }
+    (pan: pan, tilt: tilt) = limits.clamp(pan, tilt);
+    final level = m.intensity ?? 0;
+    engine.send(
+      SetFixtureState(
+        s.id,
+        FixtureUpdate(
+          pan: pan,
+          tilt: tilt,
+          intensity: level > 0 ? null : sweepIntensity,
+        ),
+      ),
+    );
   }
 
   /// Moves fixture [id]'s head, held inside its pan/tilt limits. The
@@ -886,6 +1029,7 @@ class RigController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _sweepTimer?.cancel();
     _sub?.cancel();
     super.dispose();
   }

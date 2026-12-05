@@ -27,6 +27,10 @@ class _PatchPageState extends State<PatchPage> {
 
   @override
   void dispose() {
+    // Leaving the page ends a limit sweep; the head goes back to its look.
+    // (No notify: listeners may be mid-teardown, and only this page shows
+    // the sweep.)
+    rig.stopSweep(notify: false);
     for (final c in [..._address.values, ..._labels.values]) {
       c.dispose();
     }
@@ -291,7 +295,13 @@ class _PatchPageState extends State<PatchPage> {
                 id: e.id,
                 limits: e.limits,
                 travel: rig.travelDeg(e),
-                onChanged: (l) => _update(e.copyWith(limits: l)),
+                onChanged: (l) {
+                  _update(e.copyWith(limits: l));
+                  if (l.isNone && rig.sweep?.id == e.id) rig.stopSweep();
+                },
+                sweeping: rig.sweep?.id == e.id ? rig.sweep!.axis : null,
+                onSweep: (axis) =>
+                    axis == null ? rig.stopSweep() : rig.startSweep(e.id, axis),
               ),
             ],
             for (final i in issues)
