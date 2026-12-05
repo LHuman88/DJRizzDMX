@@ -2,6 +2,10 @@
 
 Lighting controller for a mobile DJ rig (ADJ Focus Hybrid, ADJ Hydro Beam X12, ADJ Hydro Spot 1, CHAUVET DJ Freedom Par Hex-4), for Windows, iPad and Mac. Requirements: [docs/requirements.md](docs/requirements.md). Plan: [docs/milestones.md](docs/milestones.md).
 
+## Download for Windows
+
+The latest Windows build is posted after every merge to `main`: [djrizzdmx-windows.zip](https://github.com/LHuman88/DJRizzDMX/releases/latest/download/djrizzdmx-windows.zip). Unzip it anywhere and run `djrizzdmx.exe` from inside the folder.
+
 ## Layout
 
 | Path | What |

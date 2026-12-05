@@ -51,6 +51,47 @@ jobs:
           name: djrizzdmx-windows
           path: app/build/windows/x64/runner/Release/
 
+  publish-windows:
+    # After a merge to main passes, post the Windows build as one zip on a
+    # rolling "latest" release. The link never changes:
+    # https://github.com/LHuman88/DJRizzDMX/releases/latest/download/djrizzdmx-windows.zip
+    name: Publish Windows download
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    needs: windows
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-windows
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      ASSET: djrizzdmx-windows.zip
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: djrizzdmx-windows
+          path: djrizzdmx
+      - name: Zip it
+        run: |
+          test -f djrizzdmx/djrizzdmx.exe
+          zip -qr "$ASSET" djrizzdmx
+      - name: Replace the "latest" release
+        run: |
+          short="${GITHUB_SHA:0:7}"
+          when="$(date -u '+%Y-%m-%d %H:%M UTC')"
+          gh release delete latest --cleanup-tag --yes || true
+          gh release create latest "$ASSET" \
+            --target "$GITHUB_SHA" \
+            --title "Latest Windows build ($short)" \
+            --latest \
+            --notes "Built from main at $short on $when.
+
+          **To use:** download \`$ASSET\`, unzip it anywhere, and run \`djrizzdmx.exe\` inside the folder. Keep the other files next to the exe; it needs them.
+
+          This release is replaced automatically every time a change lands on main."
+
   apple:
     name: iPad and macOS build (unsigned)
     runs-on: macos-latest
