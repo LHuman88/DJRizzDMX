@@ -265,6 +265,21 @@ void main() {
       await tester.pump();
       expect(rig.placement('spot-1')!.position.z, closeTo(11.5 * 0.3048, 1e-9));
 
+      // The head jog moves the head right here, 1° per arrow.
+      final up = find.byKey(const Key('jog:spot-1:Pan:+'));
+      await tester.scrollUntilVisible(up, 100, scrollable: list);
+      await tester.pumpAndSettle();
+      final before = rig.headPosition('spot-1').pan;
+      await tester.tap(up);
+      await tester.pump();
+      expect(
+        rig.headPosition('spot-1').pan,
+        closeTo(before + 1 / rig.travelDeg(rig.entry('spot-1')!).pan, 1e-9),
+      );
+      await tester.tap(find.byKey(const Key('jog:spot-1:light')));
+      await tester.pump();
+      expect(rig.manual('spot-1').intensity, 1);
+
       final aim = find.byKey(const Key('aim:spot-1:wall-front'));
       await tester.scrollUntilVisible(aim, 100, scrollable: list);
       await tester.pumpAndSettle();

@@ -770,16 +770,15 @@ class RigController extends ChangeNotifier {
 
   /// Points fixture [id] at [target] in the venue. Returns false if the
   /// fixture has no placement or can't reach the point.
+  ///
+  /// Uses the natural aim (head turned to face the target, beam leaning
+  /// forward), so the same target always gives the same pan and tilt no
+  /// matter where the head was before.
   bool aimAt(String id, Vec3 target) {
     final p = _placements[id];
     if (p == null) return false;
-    final m = manual(id);
-    final from = m.pan != null && m.tilt != null
-        ? (pan: m.pan!, tilt: m.tilt!)
-        : null;
     final aim = p.aimAt(
       target,
-      from: from,
       limits: entry(id)?.limits ?? PanTiltLimits.none,
     );
     if (aim == null) return false;

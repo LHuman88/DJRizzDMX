@@ -376,8 +376,17 @@ class FixturePlacement {
 
   /// The pan/tilt that points the beam at [target], or null if it is out of
   /// reach. Moving heads can reach most points two ways (pan one way and
-  /// tilt forward, or pan 180° round and tilt back); this picks the one
-  /// closest to [from], or to the middle of the range if [from] is null.
+  /// tilt forward, or pan 180° round and tilt back).
+  ///
+  /// Without [from] this picks the natural one, the way a person would aim:
+  /// pan turns the head to face the target (the smallest turn from pan
+  /// zero) and tilt leans forward from the base axis. The answer depends
+  /// only on the target, so the same aim button always gives the same pan
+  /// and tilt. The flipped solution is used only when the natural one is
+  /// outside the travel or [limits].
+  ///
+  /// With [from] (smooth moves and sweeps) it picks whichever solution is
+  /// the shortest move from there.
   /// Positions outside [limits] are never picked; if no solution is inside
   /// them the target counts as out of reach.
   PanTilt? aimAt(
@@ -407,10 +416,18 @@ class FixturePlacement {
       }
     }
     if (candidates.isEmpty) return null;
-    final ref = from ?? (pan: 0.5, tilt: 0.5);
-    double cost(PanTilt c) =>
-        (c.pan - ref.pan).abs() * panRangeDeg +
-        (c.tilt - ref.tilt).abs() * tiltRangeDeg;
+    double cost(PanTilt c) {
+      if (from != null) {
+        return (c.pan - from.pan).abs() * panRangeDeg +
+            (c.tilt - from.tilt).abs() * tiltRangeDeg;
+      }
+      // Natural aim: tilt leaning forward beats any pan saving, then the
+      // smallest pan turn from zero, then (for an exact tie, such as a
+      // target straight behind) the lower pan value.
+      final backwards = _tiltDeg(c.tilt) < -1e-6 ? 1e6 : 0.0;
+      return backwards + _panDeg(c.pan).abs() + c.pan * 1e-6;
+    }
+
     candidates.sort((a, b) => cost(a).compareTo(cost(b)));
     return candidates.first;
   }
@@ -421,6 +438,8 @@ class FixturePlacement {
 
   double _panDeg(double pan) =>
       (pan - panZero) * panRangeDeg * (panReversed ? -1 : 1);
+  double _tiltDeg(double tilt) =>
+      (tilt - tiltZero) * tiltRangeDeg * (tiltReversed ? -1 : 1);
   double _panNorm(double deg) =>
       panZero + deg * (panReversed ? -1 : 1) / panRangeDeg;
   double _tiltNorm(double deg) =>

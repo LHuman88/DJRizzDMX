@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../rig_controller.dart';
 import '../units.dart';
+import '../widgets/step_slider.dart';
 
 /// The venue: room size, a top-down plan, and where each fixture sits and
 /// which way it faces. This is the groundwork for aiming beams at places in
@@ -88,11 +89,11 @@ class VenuePage extends StatelessWidget {
         expandedCrossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Do this once per mover, with the head on the Control page and '
-            'this page side by side (or switching between them).\n'
+            'Do this once per mover. Turn on Light in its Head box and use '
+            'the pan and tilt arrows there to move the beam.\n'
             '1. Enter position, heading and mounting (Upright or Hung). Make '
             'sure pan range matches the fixture\'s menu (540° or 630°).\n'
-            '2. On the Control page, move the beam so it points straight out '
+            '2. Move the beam so it points straight out '
             'of the base: straight up if upright, straight down if hung. '
             'Press "1. Beam out of base".\n'
             '3. Tilt and pan so the beam is level and points straight out of '
@@ -361,6 +362,8 @@ class _PlacementCard extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 8),
+                HeadJog(rig: rig, entry: entry),
+                const SizedBox(height: 8),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
@@ -571,4 +574,113 @@ class _PlanPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_PlanPainter old) => old._revision != _revision;
+}
+
+/// A small pan/tilt control for one mover, right next to its calibration,
+/// so the head can be jogged to each calibration pose without leaving the
+/// Venue page. Pan and tilt read in degrees from the start of travel, the
+/// same numbers as the Control page and the zero fields.
+class HeadJog extends StatelessWidget {
+  const HeadJog({super.key, required this.rig, required this.entry});
+
+  final RigController rig;
+  final FixturePatchEntry entry;
+
+  bool _is16(ChannelRole role) => rig
+      .modeOf(entry)
+      .slots
+      .any((s) => s != null && s.byte == 1 && s.channel.role == role);
+
+  String _dmx(double v, bool fine) {
+    if (!fine) return '${(v * 255).round()}';
+    final v16 = (v * 65535).round();
+    return '${v16 >> 8}/${v16 & 0xff}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final id = entry.id;
+    final travel = rig.travelDeg(entry);
+    final h = rig.headPosition(id);
+    final lit = (rig.manual(id).intensity ?? 0) > 0;
+    final small = Theme.of(context).textTheme.bodySmall;
+    Widget axis(
+      String name,
+      double value,
+      double range,
+      bool fine,
+      void Function(double) set,
+    ) {
+      return Row(
+        children: [
+          SizedBox(
+            width: 132,
+            child: Text(
+              '$name ${(value * range).toStringAsFixed(1)}°\n'
+              'DMX ${_dmx(value, fine)}',
+              key: Key('jog:$id:$name:readout'),
+              style: small,
+            ),
+          ),
+          Expanded(
+            child: StepSlider(
+              id: 'jog:$id:$name',
+              value: value,
+              step: 1 / range,
+              onChanged: set,
+            ),
+          ),
+        ],
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+      decoration: BoxDecoration(
+        border: Border.all(color: Colors.white24),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Head (arrows move 1°)',
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+              ),
+              const Text('Light'),
+              Switch(
+                key: Key('jog:$id:light'),
+                value: lit,
+                onChanged: (on) => rig.setIntensity(id, on ? 1 : 0),
+              ),
+              IconButton(
+                key: Key('jog:$id:centre'),
+                tooltip: 'Centre',
+                icon: const Icon(Icons.center_focus_strong),
+                onPressed: () => rig.setPanTilt(id, 0.5, 0.5),
+              ),
+            ],
+          ),
+          axis(
+            'Pan',
+            h.pan,
+            travel.pan,
+            _is16(ChannelRole.pan),
+            (v) => rig.setPanTilt(id, v, h.tilt),
+          ),
+          axis(
+            'Tilt',
+            h.tilt,
+            travel.tilt,
+            _is16(ChannelRole.tilt),
+            (v) => rig.setPanTilt(id, h.pan, v),
+          ),
+        ],
+      ),
+    );
+  }
 }
