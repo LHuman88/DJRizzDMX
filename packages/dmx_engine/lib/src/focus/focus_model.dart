@@ -66,6 +66,12 @@ class FocusModel {
 
   bool get isEmpty => points.isEmpty;
 
+  /// Points needed before auto focus uses the model.
+  static const minPoints = 2;
+
+  /// True once the model has [minPoints] points.
+  bool get isReady => points.length >= minPoints;
+
   /// Shortest throw the model takes; closer targets use this.
   static const minDistance = 0.5;
 

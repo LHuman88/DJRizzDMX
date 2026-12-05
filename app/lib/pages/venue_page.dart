@@ -195,9 +195,6 @@ class _VenuePageState extends State<VenuePage> {
       // nudged towards it so it doesn't sit on the aim button. Tapping
       // aims there and opens focus calibration for that throw.
       if (rig.hasFocusChannel(id)) {
-        final plan = rig.focusPlan(id);
-        final model = rig.focusModel(id);
-        final next = plan?.remaining(model).firstOrNull?.target?.id;
         for (final a in rig.venue.aimTestPoints) {
           // Focus never uses the back wall behind the DJ.
           if (FocusCalibrationPlan.isBackWall(a.id)) continue;
@@ -218,19 +215,18 @@ class _VenuePageState extends State<VenuePage> {
               id: 'focus:${a.id}',
               label:
                   'Focus at ${a.label} '
-                  '(${toFeet(hit.distance).toStringAsFixed(0)} $lengthUnit)'
-                  '${next == a.id ? ': next calibration step' : ''}',
+                  '(${toFeet(hit.distance).toStringAsFixed(0)} $lengthUnit)',
               glyph: 'F',
               point: a.point + nudge,
               anchor: p.position,
               kind: VenueMarkerKind.focus,
-              active: next == a.id,
               onTap: () => showFocusCalibration(
                 context,
                 rig,
                 id,
                 target: a.point,
                 targetLabel: a.label,
+                aimPointId: a.id,
               ),
             ),
           );
