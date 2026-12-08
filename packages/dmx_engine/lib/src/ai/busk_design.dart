@@ -379,7 +379,13 @@ class BuskDesign {
     this.recognised = false,
     this.source = 'claude',
     this.timeline = const [],
+    this.basis = 'none',
   });
+
+  /// What Claude had besides its own knowledge of the song: the
+  /// [SongMap.basis] of the song's measured form when it designed
+  /// (`none`, `lyrics`, `learned`, `lyrics+learned`, …).
+  final String basis;
 
   final String summary;
 
@@ -414,6 +420,22 @@ class BuskDesign {
         recognised: recognised,
         source: s,
         timeline: timeline,
+        basis: basis,
+      );
+
+  /// The same design, marked as made from [b].
+  BuskDesign withBasis(String b) => BuskDesign(
+        summary: summary,
+        palette: palette,
+        paletteNames: paletteNames,
+        sections: sections,
+        genre: genre,
+        mood: mood,
+        bpm: bpm,
+        recognised: recognised,
+        source: source,
+        timeline: timeline,
+        basis: b,
       );
 
   /// Section whose energy is nearest [level] (1–5); ties go to the first.
@@ -444,6 +466,7 @@ class BuskDesign {
         'sections': [for (final s in sections) s.toJson()],
         'timeline': [for (final p in timeline) p.toJson()],
         'source': source,
+        'basis': basis,
       };
 
   /// Parses and validates a design. Looks for unknown groups are dropped,
@@ -536,6 +559,7 @@ class BuskDesign {
       bpm: _d(track['bpm'], 0, 0, 250),
       recognised: track['recognised'] == true,
       source: (json['source'] as String?) ?? 'claude',
+      basis: (json['basis'] as String?) ?? 'none',
     );
   }
 

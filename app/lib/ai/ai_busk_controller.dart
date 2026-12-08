@@ -6,6 +6,7 @@ import 'package:dmx_engine/dmx_engine.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../music/music_controller.dart';
+import '../music/song_library.dart';
 import '../rig_controller.dart';
 import '../settings/app_settings.dart';
 
@@ -19,12 +20,19 @@ import '../settings/app_settings.dart';
 /// queue is designed ahead of time: whenever the queue's next song changes
 /// (a new song starts, the DJ queues something mid-song, or Spotify catches
 /// up with Windows), so its design is cached before it plays.
+///
+/// With the song library, each design request carries what is known of
+/// the song's real form (sung sections from synced lyrics; tempo, beat
+/// grid and energy from past listens), designs are saved in the song's
+/// file, and a song that becomes learned is designed again from what was
+/// heard. Songs not learned are designed live, as before.
 class AiBuskController extends ChangeNotifier {
   AiBuskController({
     required this.rig,
     required this.music,
     required this.settings,
     this.cacheFile,
+    this.songs,
     BuskDesigner Function(String apiKey, String effort)? designer,
   }) : _makeDesigner =
            designer ??
@@ -32,7 +40,13 @@ class AiBuskController extends ChangeNotifier {
     _trackSub = music.onTrackChanged.listen(_onTrack);
     _beatSub = music.beats.listen(_onBeat);
     music.addListener(_lookAhead);
+    _learnedSub = songs?.onLearned.listen(_onLearned);
   }
+
+  /// The song library; null without one (designs then live in
+  /// [cacheFile] only).
+  final SongLibrary? songs;
+  StreamSubscription<SongRecord>? _learnedSub;
 
   final RigController rig;
   final MusicController music;
@@ -122,9 +136,7 @@ class AiBuskController extends ChangeNotifier {
     final song = music.nowPlaying;
     // Cached or fallback now; Claude is asked once the player exists, so a
     // fast reply can't be overwritten by the fallback.
-    final cached = song == null
-        ? null
-        : cache.get(_cacheKey(song.key), busRig!);
+    final cached = song == null ? null : _cached(song.key, busRig!);
     final d = cached ?? _fallback(song);
     player = BuskPlayer(busRig!, d, changeRate: biases.changeRate)
       ..load(
@@ -133,6 +145,8 @@ class AiBuskController extends ChangeNotifier {
         atSeconds: _songSeconds(song),
         bpm: music.isLocked ? music.bpm : 0,
         durationSeconds: _durationOf(song),
+        songBpm: _songMap(song)?.bpm ?? 0,
+        songStart: _songMap(song)?.firstDownbeat ?? 0,
       );
     design = d;
     designTrack = song;
@@ -145,7 +159,7 @@ class AiBuskController extends ChangeNotifier {
     });
     _lookedAhead = null;
     _lookAheadSeen = null;
-    if (song != null && cached == null) {
+    if (song != null && (cached == null || !_isFresh(song.key, cached))) {
       unawaited(_askClaude(song, apply: true));
     }
     _lookAhead();
@@ -308,15 +322,141 @@ class AiBuskController extends ChangeNotifier {
     seed: song?.key.hashCode ?? 0,
   );
 
-  String _cacheKey(String trackKey) =>
-      BuskDesignCache.keyFor(trackKey, biases, busRig!);
+  String _cacheKey(String trackKey, [BuskRig? r]) =>
+      BuskDesignCache.keyFor(trackKey, biases, r ?? busRig!);
+
+  SongMap? _songMap(NowPlaying? song) =>
+      song == null ? null : songs?.mapFor(song.key);
+
+  /// The saved design for a song on this rig: from its song file, else
+  /// the older all-songs cache.
+  BuskDesign? _cached(String trackKey, BuskRig r) {
+    final ck = _cacheKey(trackKey, r);
+    final j = songs?.design(trackKey, ck);
+    if (j != null) {
+      try {
+        return BuskDesign.fromJson(j, groupIds: r.groupIds).withSource('cache');
+      } on FormatException {
+        // Fall through to the old cache, or ask again.
+      }
+    }
+    return cache.get(ck, r);
+  }
+
+  /// True when [d] was made from everything now known about the song. A
+  /// design made before its lyrics were found, or before it was learned,
+  /// still plays (it beats the fallback) while a better one is made.
+  bool _isFresh(String trackKey, BuskDesign d) {
+    final m = songs?.mapFor(trackKey);
+    return m == null || d.basis == m.basis || m.basis == 'none';
+  }
 
   /// Cached design, or the fallback while Claude works on it.
   Future<BuskDesign> _designFor(NowPlaying song) async {
-    final cached = cache.get(_cacheKey(song.key), busRig!);
-    if (cached != null) return cached;
+    final cached = _cached(song.key, busRig!);
+    if (cached != null && _isFresh(song.key, cached)) return cached;
     unawaited(_askClaude(song, apply: true));
-    return _fallback(song);
+    return cached ?? _fallback(song);
+  }
+
+  /// A song just became learned: design it again from what was heard, so
+  /// it's ready next time it plays.
+  void _onLearned(SongRecord r) {
+    if (!hasKey) return;
+    unawaited(
+      prepare(
+        NowPlaying(
+          title: r.title,
+          artist: r.artist,
+          album: r.album,
+          duration: r.duration,
+          spotifyUri: r.spotifyUri,
+          source: 'library',
+        ),
+      ),
+    );
+  }
+
+  /// Forgets the designs held in memory for a song (its file is reset
+  /// by the song library).
+  void forgetDesigns(String trackKey) {
+    cache.removeTrack(trackKey);
+    notifyListeners();
+  }
+
+  /// The song's look from a design made for another rig or venue (the
+  /// newest one in its file), so a song keeps its colours and shape
+  /// wherever it plays. Null when there is none.
+  Map<String, dynamic>? _identity(String trackKey, String ck) {
+    final r = songs?[trackKey];
+    if (r == null) return null;
+    final other = [
+      for (final e in r.designs.entries)
+        if (e.key != ck) e.value,
+    ];
+    if (other.isEmpty) return null;
+    final d = other.last;
+    final sections = d['sections'];
+    final timeline = d['timeline'];
+    return {
+      if (d['summary'] is String) 'summary': d['summary'],
+      if (d['palette'] is List) 'palette': d['palette'],
+      if (sections is List)
+        'sections': [
+          for (final s in sections)
+            if (s is Map) {'name': s['name'], 'energy': s['energy']},
+        ],
+      if (timeline is List)
+        'timeline': [
+          for (final p in timeline)
+            if (p is Map)
+              {
+                'label': p['label'],
+                'section': p['section'],
+                'bars': p['bars'],
+                'level': p['level'],
+              },
+        ],
+    };
+  }
+
+  /// The rig AI Busk designs for (the running one, else built from the
+  /// patch now).
+  BuskRig get designRig => running && busRig != null ? busRig! : _buildRig();
+
+  /// Where a song's design stands, for the song prep list.
+  ({bool ready, bool fresh, bool designing, String basis}) designState(
+    String trackKey, [
+    BuskRig? rig,
+  ]) {
+    // Cheap: the page asks for every song in the list on each rebuild, so
+    // read the saved JSON rather than parsing the design.
+    final r = rig ?? designRig;
+    final ck = _cacheKey(trackKey, r);
+    final j = songs?.design(trackKey, ck);
+    final ready = j != null || cache.contains(ck);
+    final basis = (j?['basis'] as String?) ?? 'none';
+    final m = songs?.mapFor(trackKey);
+    return (
+      ready: ready,
+      fresh: ready && (m == null || m.basis == 'none' || basis == m.basis),
+      designing: _inFlight.containsKey(ck),
+      basis: basis,
+    );
+  }
+
+  /// Designs a song ahead of time (song prep): looks up its lyrics, then
+  /// asks Claude unless an up-to-date design is saved. Throws
+  /// [BuskDesignException] if Claude fails.
+  Future<void> prepare(NowPlaying song, {bool force = false}) async {
+    if (!running) busRig = _buildRig();
+    if (!hasKey) {
+      throw const BuskDesignException(
+        'Add your Claude API key in AI Busk settings to design songs',
+      );
+    }
+    await _loadCache();
+    await _askClaude(song, apply: false, force: force, rethrowErrors: true);
   }
 
   Future<void> _onTrack(NowPlaying song) async {
@@ -381,6 +521,8 @@ class AiBuskController extends ChangeNotifier {
       atSeconds: _songSeconds(song),
       bpm: music.isLocked ? music.bpm : 0,
       durationSeconds: _durationOf(song),
+      songBpm: _songMap(song)?.bpm ?? 0,
+      songStart: _songMap(song)?.firstDownbeat ?? 0,
     );
     if (d.summary.isNotEmpty && d.source != 'fallback') {
       _recent.add(d.summary);
@@ -394,6 +536,7 @@ class AiBuskController extends ChangeNotifier {
     NowPlaying song, {
     required bool apply,
     bool force = false,
+    bool rethrowErrors = false,
   }) async {
     final key = settings.effectiveClaudeKey;
     final r = busRig;
@@ -406,7 +549,29 @@ class AiBuskController extends ChangeNotifier {
       return;
     }
     final ck = _cacheKey(song.key);
-    if (!force && cache.get(ck, r) != null) return;
+    // Synced lyrics give Claude the song's real form; a slow lookup
+    // never holds the design up for long.
+    final lib = songs;
+    if (lib != null) {
+      try {
+        await lib
+            .ensureLyrics(
+              title: song.title,
+              artist: song.artist,
+              album: song.album,
+              duration: song.duration,
+              spotifyUri: song.spotifyUri,
+            )
+            .timeout(const Duration(seconds: 8));
+      } on TimeoutException {
+        // Design without them.
+      }
+    }
+    // The biases or rig changed while the lyrics were looked up: this
+    // request is for a design nobody will use.
+    if (busRig != r || _cacheKey(song.key) != ck) return;
+    final have = _cached(song.key, r);
+    if (!force && have != null && _isFresh(song.key, have)) return;
     if (apply) {
       designing = true;
       error = null;
@@ -433,6 +598,7 @@ class AiBuskController extends ChangeNotifier {
       }
     } on BuskDesignException catch (e) {
       if (apply) error = e.message;
+      if (rethrowErrors) rethrow;
     } finally {
       if (apply) designing = false;
       notifyListeners();
@@ -446,7 +612,8 @@ class AiBuskController extends ChangeNotifier {
     String key, {
     required bool ahead,
   }) async {
-    final d = await _makeDesigner(key, settings.claudeEffort).design(
+    final map = songs?.mapFor(song.key);
+    final made = await _makeDesigner(key, settings.claudeEffort).design(
       BuskRequest(
         track: song,
         rig: r,
@@ -456,10 +623,18 @@ class AiBuskController extends ChangeNotifier {
         music: !ahead && music.listening ? music.state : null,
         recent: List.of(_recent),
         venue: rig.venueBrief(),
+        songMap: map?.describe(),
+        songIdentity: _identity(song.key, ck),
       ),
     );
+    final d = made.withBasis(map?.basis ?? 'none');
     cache.put(ck, d);
-    unawaited(_saveCache());
+    final lib = songs;
+    if (lib != null) {
+      await lib.putDesign(song, ck, d);
+    } else {
+      unawaited(_saveCache());
+    }
     return d;
   }
 
@@ -495,6 +670,7 @@ class AiBuskController extends ChangeNotifier {
     music.removeListener(_lookAhead);
     _trackSub.cancel();
     _beatSub.cancel();
+    _learnedSub?.cancel();
     super.dispose();
   }
 }

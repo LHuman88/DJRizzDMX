@@ -72,6 +72,10 @@ class BuskPlayer {
   /// Seconds per bar for the song clock.
   double _secPerBar = 2;
 
+  /// Seconds into the song where the timeline's bar 0 starts (the first
+  /// downbeat, when the song has been learned).
+  double _songStart = 0;
+
   /// True while the app is feeding the song's position ([syncSong]); the
   /// beats then don't move the timeline themselves.
   bool _songClock = false;
@@ -134,6 +138,8 @@ class BuskPlayer {
   /// song (the start if unknown); without one, at the section nearest
   /// [energyLevel]. [bpm] is the live tempo if known (else the design's);
   /// [durationSeconds] fits the timeline to the song when there's no tempo.
+  /// A learned song gives [songBpm] (measured, so it wins over the
+  /// design's) and [songStart], where bar 0 falls in the song.
   void load(
     BuskDesign d, {
     int energyLevel = 3,
@@ -141,6 +147,8 @@ class BuskPlayer {
     double? atSeconds,
     double bpm = 0,
     double? durationSeconds,
+    double songBpm = 0,
+    double songStart = 0,
   }) {
     design = d;
     _held = null;
@@ -158,14 +166,17 @@ class BuskPlayer {
       for (final p in tl) (at += p.bars) - p.bars.toDouble(),
     ];
     if (tl.isNotEmpty) {
-      final tempo = d.bpm > 0 ? d.bpm : bpm;
+      final tempo = songBpm > 0 ? songBpm : (d.bpm > 0 ? d.bpm : bpm);
+      _songStart = songStart;
       final total = d.timelineBars;
       _secPerBar = tempo > 0
           ? 240 / tempo
           : (durationSeconds != null && durationSeconds > 0 && total > 0
               ? durationSeconds / total
               : 2);
-      _barPos = atSeconds != null && atSeconds > 0 ? atSeconds / _secPerBar : 0;
+      _barPos = atSeconds != null && atSeconds > 0
+          ? (atSeconds - _songStart) / _secPerBar
+          : 0;
       _cue = -1;
       _updateCue();
     } else {
@@ -185,7 +196,7 @@ class BuskPlayer {
     }
     _songClock = true;
     if (!hasTimeline) return false;
-    _barPos = seconds / _secPerBar + _barOffset;
+    _barPos = (seconds - _songStart) / _secPerBar + _barOffset;
     return _updateCue();
   }
 
