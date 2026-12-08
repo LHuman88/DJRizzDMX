@@ -9,6 +9,8 @@ import 'ai/ai_busk_controller.dart';
 import 'busk/busk_controller.dart';
 import 'event_session.dart';
 import 'music/music_controller.dart';
+import 'music/song_library.dart';
+import 'music/song_prep.dart';
 import 'pages/busk_page.dart';
 import 'pages/control_page.dart';
 import 'pages/event_page.dart';
@@ -48,6 +50,9 @@ class _HomePageState extends State<HomePage> {
   AppSettings? _settings;
   MusicController? _music;
   AiBuskController? _aiBusk;
+  SongLibrary? _songs;
+  SongPrep? _prep;
+  String? _songsFolder;
   StreamSubscription<BeatEvent>? _beatSub;
   late final AppLifecycleListener _lifecycle;
 
@@ -90,6 +95,7 @@ class _HomePageState extends State<HomePage> {
       onHide: () => _session?.flush(),
       onExitRequested: () async {
         await _session?.flush();
+        await _songs?.flush();
         return AppExitResponse.exit;
       },
     );
@@ -133,7 +139,21 @@ class _HomePageState extends State<HomePage> {
       );
       await settings.load();
       final music = MusicController(settings: settings);
+      // Song files sit next to the Events folder (Documents/DJRizzDMX/
+      // Songs on PC and Mac, Documents/Songs on iPad, in the Files app).
+      final songsDir = store == null
+          ? null
+          : Directory(
+              '${store.directory.parent.path}${Platform.pathSeparator}Songs',
+            );
+      final songs = SongLibrary(
+        store: songsDir == null ? null : SongStore(songsDir),
+        learnSongs: () => settings.learnSongs,
+      );
+      await songs.load();
+      songs.attach(music);
       final aiBusk = AiBuskController(
+        songs: songs,
         rig: rig,
         music: music,
         settings: settings,
@@ -141,8 +161,11 @@ class _HomePageState extends State<HomePage> {
             ? null
             : File('${dir.path}/ai-busk-designs.json'),
       );
+      final prep = SongPrep(songs: songs, busk: aiBusk, music: music);
       if (!mounted) {
+        prep.dispose();
         aiBusk.dispose();
+        songs.dispose();
         music.dispose();
         session.dispose();
         rig.dispose();
@@ -158,6 +181,9 @@ class _HomePageState extends State<HomePage> {
         _settings = settings;
         _music = music;
         _aiBusk = aiBusk;
+        _songs = songs;
+        _prep = prep;
+        _songsFolder = songsDir?.path;
       });
       // Live beat detection drives the effect engine's tempo: BPM when it
       // moves, and the bar on confident downbeats. The busk screen's lock
@@ -188,7 +214,9 @@ class _HomePageState extends State<HomePage> {
     _lifecycle.dispose();
     _beatSub?.cancel();
     _aiBusk?.stop();
+    _prep?.dispose();
     _aiBusk?.dispose();
+    _songs?.dispose();
     _music?.dispose();
     _settings?.dispose();
     _session?.dispose();
@@ -231,7 +259,13 @@ class _HomePageState extends State<HomePage> {
       2 => GroupsPage(key: ValueKey('groups:${rig.eventId}'), rig: rig),
       3 => PatchPage(key: ValueKey(rig.eventId), rig: rig),
       4 => VenuePage(rig: rig),
-      5 => MusicPage(music: music, busk: aiBusk, settings: settings),
+      5 => MusicPage(
+        music: music,
+        busk: aiBusk,
+        settings: settings,
+        prep: _prep,
+        songsFolder: _songsFolder,
+      ),
       6 => EventPage(rig: rig, session: session),
       _ => OutputPage(rig: rig, highlightId: _selectedId),
     };

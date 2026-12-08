@@ -291,6 +291,53 @@ class SpotifyClient {
     return out;
   }
 
+  /// The user's playlists (own and followed), by name. Spotify only lists
+  /// the songs of playlists the user owns or collaborates on (rules since
+  /// February 2026).
+  Future<List<({String id, String name, int tracks, bool own})>>
+      myPlaylists() async {
+    final out = <({String id, String name, int tracks, bool own})>[];
+    String? me;
+    final meRes = await _get('/me');
+    if (meRes.ok && meRes.body.isNotEmpty) {
+      me = (meRes.json as Map)['id'] as String?;
+    }
+    for (var offset = 0; offset < 500; offset += 50) {
+      final res = await _get('/me/playlists', {
+        'limit': '50',
+        'offset': '$offset',
+      });
+      if (!res.ok) {
+        throw SpotifyException(
+            'Spotify playlists failed (${res.status})', res.body);
+      }
+      final items = (res.json as Map)['items'] as List? ?? const [];
+      for (final p in items) {
+        if (p is! Map || p['id'] == null) continue;
+        final owner = (p['owner'] as Map?)?['id'];
+        final count = ((p['items'] ?? p['tracks']) as Map?)?['total'];
+        out.add((
+          id: p['id'] as String,
+          name: (p['name'] as String?) ?? 'Playlist',
+          tracks: (count as num?)?.toInt() ?? 0,
+          own: me != null && owner == me || p['collaborative'] == true,
+        ));
+      }
+      if (items.length < 50) break;
+    }
+    return out;
+  }
+
+  /// The songs of a playlist, in order (up to 500).
+  Future<List<TrackRef>> playlistTracks(String playlistId) async {
+    final t = await _loadContext('playlist', playlistId);
+    return [
+      for (final e in t)
+        TrackRef(e.ref.title, e.ref.artist,
+            duration: e.ref.duration, uri: e.uri),
+    ];
+  }
+
   TrackRef _track(Map item) => TrackRef(
         (item['name'] as String?) ?? '',
         [

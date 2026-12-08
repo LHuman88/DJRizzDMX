@@ -24,7 +24,19 @@ class BuskRequest {
     ],
     this.recent = const [],
     this.venue,
+    this.songMap,
+    this.songIdentity,
   });
+
+  /// This song's look from a design made for another rig or venue
+  /// (summary, palette, sections and timeline shape), so it keeps its
+  /// identity wherever it plays. Null when there is none.
+  final Map<String, dynamic>? songIdentity;
+
+  /// The song's measured form ([SongMap.describe]): sung sections from
+  /// synced lyrics and/or tempo, beat grid and energy from a past listen.
+  /// Null when nothing is known beyond the title.
+  final Map<String, dynamic>? songMap;
 
   final NowPlaying track;
   final BuskRig rig;
@@ -79,6 +91,8 @@ How to design:
 - Design the whole song, start to finish, as a timeline. Nothing loops: the app plays your timeline against the song's position, so the lights follow the song's real form, timing and energy.
 - sections are the looks you will use: 3 to 8, one per kind of part (intro, verse, pre-chorus, chorus, build, drop, breakdown, bridge, outro), each styled for that part: verses sustainable and restrained, choruses and drops the biggest, builds rising, breakdowns and bridges sparse, intro and outro simple. Each section's "energy" (1-5) is how intense that part is in this song.
 - timeline: every part of the song in playing order from the first downbeat to the end, as cues. Each cue names a section by index (from 0), its length in bars (4 beats), a short label ("verse 2", "final chorus"), a level 0.2-1 (how hard the look plays here), a ramp (up through a build, down into a breakdown or the outro), an accent on its first beat (flash or strobe on drops and big entries, none otherwise) and a colourShift 0-7 (to change colours when a section repeats). Split long parts into cues of 4 to 16 bars when the song develops inside them (the second half of a chorus, the last 4 bars of a build). Repeats should grow: the last chorus bigger than the first.
+- If songMap is given, it was measured from this very recording, so it beats your memory of the song: use its bpm, start bar 0 at firstDownbeatSeconds, and make cue boundaries land on its parts (fromBar, or fromSeconds × bpm / 240 without a beat grid). sungSections come from timed lyrics (chorus = the repeated lyrics; instrumental = no singing, often a drop, solo or break); energySections are how loud and full each part sounded, 1-5 within this song. Use the energies to size each cue. Where the two disagree on timing, trust energySections for drops and builds and sungSections for verses and choruses.
+- If songIdentity is given, this song was designed before for a different rig or venue. Keep its identity: the same palette, the same parts and how big each one is. Re-cast the looks for this rig's groups, fixtures and room (what each fixture type can do, where it hangs); don't copy looks for groups that aren't here.
 - Get the timing right: use the song's real form and tempo as you know them. The bars must add up to the song's length: about duration in seconds × bpm / 240. Put your tempo in track.bpm. If you don't know the song, use a typical form for its genre and the song's length.
 - Change looks on phrases, colours on bars, intensity on beats. Most of a song should sit in sustainable groove looks (70%), some builds and accents (20%), and only peaks get the biggest moves (10%).
 - Use what you know about the song: genre, mood, era, structure, the artist's visual identity. Say in track.recognised whether you know it; if not, design from the title, artist and the live analysis.
@@ -110,6 +124,8 @@ How to design:
           'tempoConfidence': double.parse(m.confidence.toStringAsFixed(2)),
           'energyNow': m.energyLevel,
         },
+      if (r.songMap != null) 'songMap': r.songMap,
+      if (r.songIdentity != null) 'songIdentity': r.songIdentity,
       'biases': _describeBiases(r.biases),
       if (r.recent.isNotEmpty) 'recentDesigns': r.recent,
     };
@@ -269,6 +285,12 @@ class BuskDesignCache {
   }
 
   int get length => _entries.length;
+
+  bool contains(String key) => _entries.containsKey(key);
+
+  /// Forgets every design for [trackKey].
+  void removeTrack(String trackKey) =>
+      _entries.removeWhere((k, _) => k.startsWith('$trackKey#'));
 
   Map<String, dynamic> toJson() => {'designs': _entries};
 

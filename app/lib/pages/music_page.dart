@@ -7,6 +7,9 @@ import '../ai/ai_busk_controller.dart';
 import '../busk/busk_timeline_view.dart';
 import '../music/audio_input.dart';
 import '../music/music_controller.dart';
+import '../music/song_library.dart';
+import '../music/song_prep.dart';
+import '../music/song_prep_card.dart';
 import '../settings/app_settings.dart';
 
 /// Beat sync, now playing and AI Busk, on one touch-friendly page.
@@ -16,11 +19,17 @@ class MusicPage extends StatelessWidget {
     required this.music,
     required this.busk,
     required this.settings,
+    this.prep,
+    this.songsFolder,
   });
 
   final MusicController music;
   final AiBuskController busk;
   final AppSettings settings;
+
+  /// Song prep and the song library; the card is left out without it.
+  final SongPrep? prep;
+  final String? songsFolder;
 
   @override
   Widget build(BuildContext context) {
@@ -31,6 +40,12 @@ class MusicPage extends StatelessWidget {
           final left = [
             _BeatCard(music: music),
             _SongCard(music: music, settings: settings),
+            if (prep != null)
+              SongPrepCard(
+                prep: prep!,
+                settings: settings,
+                folder: songsFolder,
+              ),
           ];
           final right = [
             _BuskCard(busk: busk, music: music),
@@ -41,7 +56,7 @@ class MusicPage extends StatelessWidget {
             // One column: the live controls first.
             return ListView(
               padding: const EdgeInsets.all(12),
-              children: [right[0], left[0], left[1], ...right.skip(1)],
+              children: [right[0], ...left, ...right.skip(1)],
             );
           }
           return Row(
@@ -469,6 +484,12 @@ class _BuskCard extends StatelessWidget {
       ),
       children: [
         Text(busk.status, key: const Key('busk-status')),
+        if (busk.songs != null && music.nowPlaying != null)
+          Text(
+            _songStateLine(busk.songs!, music.nowPlaying!),
+            key: const Key('busk-song-state'),
+            style: theme.textTheme.bodySmall,
+          ),
         if (busk.designing) const LinearProgressIndicator(),
         if (busk.error != null)
           Padding(
@@ -491,6 +512,7 @@ class _BuskCard extends StatelessWidget {
                 'cache' => 'Saved design',
                 _ => 'Built-in looks',
               },
+              if (d.source != 'fallback') _basisLine(d.basis),
               if (d.genre.isNotEmpty) d.genre,
               if (d.mood.isNotEmpty) d.mood,
             ].join(' · '),
@@ -586,6 +608,35 @@ class _BuskCard extends StatelessWidget {
     );
   }
 }
+
+/// This song's learning state, for the AI Busk card.
+String _songStateLine(SongLibrary songs, NowPlaying np) {
+  final pct =
+      (songs.learningTrack?.key == np.key
+          ? songs.learningCoverage
+          : songs.mapFor(np.key)?.coverage ?? 0) *
+      100;
+  final lyrics = songs.mapFor(np.key)?.hasLyricForm ?? false;
+  return switch (songs.stateOf(np.key)) {
+    SongState.learned => 'This song is learned: playing to its measured form',
+    SongState.partial =>
+      'This song is partly learned (${pct.round()}% heard)'
+          '${lyrics ? ', with lyrics timing' : ''}',
+    SongState.lyrics => 'This song has lyrics timing; not learned by ear yet',
+    _ => 'This song is not learned: designing live from the beat',
+  };
+}
+
+String _basisLine(String basis) => switch (basis) {
+  'none' => 'from Claude\'s knowledge',
+  _ =>
+    'from ${basis.split('+').map((p) => switch (p) {
+      'lyrics' => 'lyrics timing',
+      'learned' => 'a full listen',
+      'heard' => 'a partial listen',
+      _ => p,
+    }).join(' + ')}',
+};
 
 class _BiasCard extends StatefulWidget {
   const _BiasCard({required this.busk});

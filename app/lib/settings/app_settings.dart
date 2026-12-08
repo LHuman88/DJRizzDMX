@@ -32,6 +32,10 @@ class AppSettings extends ChangeNotifier {
   /// Design the next song in the Spotify queue ahead of time.
   bool lookAhead = true;
 
+  /// Learn each song's tempo, beat grid and energy while it plays, and
+  /// save it in the song's file.
+  bool learnSongs = true;
+
   /// Uses ANTHROPIC_API_KEY from the environment when no key is saved.
   String get effectiveClaudeKey {
     if (claudeApiKey.isNotEmpty) return claudeApiKey;
@@ -52,6 +56,7 @@ class AppSettings extends ChangeNotifier {
     'latencyMs': latencyMs,
     'biases': biases.toJson(),
     'lookAhead': lookAhead,
+    'learnSongs': learnSongs,
   };
 
   void _fromJson(Map j) {
@@ -64,6 +69,7 @@ class AppSettings extends ChangeNotifier {
     latencyMs = ((j['latencyMs'] as num?) ?? 60).toDouble().clamp(0, 300);
     if (j['biases'] is Map) biases = BuskBiases.fromJson(j['biases'] as Map);
     lookAhead = (j['lookAhead'] as bool?) ?? true;
+    learnSongs = (j['learnSongs'] as bool?) ?? true;
   }
 
   Future<void> load() async {
