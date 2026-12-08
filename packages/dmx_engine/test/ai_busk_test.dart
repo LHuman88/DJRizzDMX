@@ -473,11 +473,15 @@ void main() {
         c = p.onBeat(beat(i), feel(f)) || c;
         if (c) changes.add((i, p.part!.label));
       }
-      // The clock reaches verse 1 at bar 8, but the music hasn't changed,
-      // so the intro holds for up to 4 bars (to bar 12, where the music
-      // does change). That change pulls the timeline with it, so chorus 1
-      // starts where the music changes at bar 28, not 4 bars early.
-      expect(changes, [(12 * 4, 'verse 1'), (28 * 4 + 1, 'chorus 1')]);
+      // Changes land on the planned bar: verse 1 at bar 8. The change heard
+      // at bar 12 shows the plan is 4 bars early, so the timeline is pulled
+      // back (still on verse 1, nothing flips), and chorus 1 then lands on
+      // bar 28, right where the music changes.
+      expect(changes, [
+        (8 * 4, 'verse 1'),
+        (28 * 4, 'chorus 1'),
+        (36 * 4, 'verse 2'),
+      ]);
     });
 
     test('a change heard early pulls the timeline forward', () {
@@ -492,7 +496,7 @@ void main() {
       expect(changes, [(4 * 4 + 1, 'verse 1')]);
     });
 
-    test('a part the audio never announces starts after a short wait', () {
+    test('a part the audio never announces starts on its planned bar', () {
       final p = BuskPlayer(rig, song)..load(song);
       final changes = <(int, String)>[];
       for (var i = 0; i < 4 * 14; i++) {
@@ -500,7 +504,7 @@ void main() {
         c = p.onBeat(beat(i), feel(0.4)) || c;
         if (c) changes.add((i, p.part!.label));
       }
-      expect(changes, [(12 * 4, 'verse 1')]);
+      expect(changes, [(8 * 4, 'verse 1')]);
     });
 
     test('with no song position the beats carry the timeline', () {

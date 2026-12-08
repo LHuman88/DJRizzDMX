@@ -4,6 +4,7 @@ import 'package:dmx_engine/dmx_engine.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../ai/ai_busk_controller.dart';
+import '../busk/busk_timeline_view.dart';
 import '../music/audio_input.dart';
 import '../music/music_controller.dart';
 import '../settings/app_settings.dart';
@@ -518,20 +519,7 @@ class _BuskCard extends StatelessWidget {
                 ),
             ],
           ),
-          if (d.timeline.isNotEmpty && p?.part != null) ...[
-            const SizedBox(height: 8),
-            Text(
-              [
-                'Now: ${p!.part!.label.isEmpty ? d.sections[p.part!.section].name : p.part!.label}',
-                'bar ${p.barPosition.floor() + 1} of ${d.timelineBars}',
-                if (p.nextPart != null)
-                  'next: ${p.nextPart!.label.isEmpty ? d.sections[p.nextPart!.section].name : p.nextPart!.label} '
-                      'at bar ${p.partStartBar + p.part!.bars + 1}',
-              ].join(' · '),
-              key: const Key('busk-timeline'),
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ],
+          BuskTimelineView(busk: busk),
           const SizedBox(height: 12),
           Wrap(
             spacing: 8,
