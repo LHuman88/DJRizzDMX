@@ -68,6 +68,13 @@ class QueueAudio extends FakeAudio {
   }
 }
 
+class FixedSong implements SystemNowPlaying {
+  FixedSong(this.song);
+  final NowPlaying song;
+  @override
+  Future<NowPlaying?> get() async => song;
+}
+
 class NoSong implements SystemNowPlaying {
   @override
   Future<NowPlaying?> get() async => null;
@@ -348,6 +355,76 @@ void main() {
     busk.dispose();
     music.dispose();
     rig.dispose();
+  });
+
+  test('Spotify already playing at start: up next shows even when Windows '
+      'names the artists differently, and a missed queue keeps it', () async {
+    var queueOk = true;
+    final settings = AppSettings();
+    final music = MusicController(
+      settings: settings,
+      audio: FakeAudio(),
+      system: FixedSong(
+        const NowPlaying(
+          title: 'Titanium',
+          artist: 'David Guetta', // Windows: first artist only.
+          source: 'Spotify',
+        ),
+      ),
+    );
+    Map track(String name, String uri) => {
+      'type': 'track',
+      'name': name,
+      'uri': uri,
+      'artists': [
+        {'name': 'David Guetta'},
+        {'name': 'Sia'},
+      ],
+    };
+    music.spotify = SpotifyClient(
+      clientId: 'abc',
+      tokens: SpotifyTokens(
+        accessToken: 'a',
+        refreshToken: 'r',
+        expiresAt: DateTime.now().add(const Duration(hours: 1)),
+      ),
+      transport:
+          (
+            method,
+            url, {
+            headers = const {},
+            body,
+            timeout = const Duration(seconds: 30),
+          }) async {
+            switch (url.path) {
+              case '/v1/me/player/currently-playing':
+                return HttpResult(
+                  200,
+                  jsonEncode({'item': track('Titanium', 'u:1')}),
+                );
+              case '/v1/me/player/queue':
+                if (!queueOk) return const HttpResult(500, '');
+                return HttpResult(
+                  200,
+                  jsonEncode({
+                    'currently_playing': track('Titanium', 'u:1'),
+                    'queue': [track('She Wolf', 'u:2')],
+                  }),
+                );
+            }
+            return const HttpResult(404, '');
+          },
+    );
+    await music.start();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(music.nowPlaying!.title, 'Titanium');
+    expect(music.nowPlaying!.upNext.single.title, 'She Wolf');
+
+    // The queue call fails on a later poll: up next stays.
+    queueOk = false;
+    await music.pollSongForTest();
+    expect(music.nowPlaying!.upNext.single.title, 'She Wolf');
+    music.dispose();
   });
 
   test('without a key AI Busk still runs on the built-in looks', () async {

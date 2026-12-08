@@ -154,6 +154,87 @@ void main() {
     expect(np.upNext, isEmpty);
   });
 
+  group('up next when the queue is no help', () {
+    Map t(String name, String uri) => {
+          'type': 'track',
+          'name': name,
+          'uri': uri,
+          'artists': [
+            {'name': 'A'},
+          ],
+        };
+    SpotifyClient client(Map<String, Object> routes, List<String> calls) =>
+        SpotifyClient(
+          clientId: 'abc',
+          tokens: SpotifyTokens(
+              accessToken: 'a',
+              refreshToken: 'r',
+              expiresAt: DateTime.now().add(const Duration(hours: 1))),
+          transport: (method, url,
+              {headers = const {},
+              body,
+              timeout = const Duration(seconds: 30)}) async {
+            calls.add(url.path);
+            final r = routes[url.path];
+            return r == null
+                ? const HttpResult(404, '')
+                : HttpResult(200, jsonEncode(r));
+          },
+        );
+
+    test('skips the playing song listed at the front of the queue', () async {
+      final calls = <String>[];
+      final c = client({
+        '/v1/me/player/currently-playing': {'item': t('One', 'u:1')},
+        '/v1/me/player/queue': {
+          'currently_playing': t('One', 'u:1'),
+          'queue': [t('One', 'u:1'), t('One', 'u:1'), t('Two', 'u:2')],
+        },
+      }, calls);
+      final np = (await c.nowPlaying())!;
+      expect(np.upNext.map((r) => r.title), ['Two']);
+    });
+
+    test('an empty queue falls back to the album or own playlist order',
+        () async {
+      final calls = <String>[];
+      final routes = <String, Object>{
+        '/v1/me/player/currently-playing': {
+          'item': t('Two', 'u:2'),
+          'context': {'type': 'playlist', 'uri': 'spotify:playlist:pl'},
+        },
+        '/v1/me/player/queue': {
+          'currently_playing': t('Two', 'u:2'),
+          'queue': <Object>[],
+        },
+        '/v1/playlists/pl': {'name': 'Mine'},
+        '/v1/playlists/pl/items': {
+          'items': [
+            {'item': t('One', 'u:1')},
+            {'item': t('Two', 'u:2')},
+            {'item': t('Three', 'u:3')},
+            {'item': t('Four', 'u:4')},
+          ],
+        },
+        '/v1/me/player': {'shuffle_state': false},
+      };
+      final c = client(routes, calls);
+      var np = (await c.nowPlaying(upNext: 2))!;
+      expect(np.playlist, 'Mine');
+      expect(np.upNext.map((r) => r.title), ['Three', 'Four']);
+
+      // The playlist is read once, not on every poll.
+      calls.clear();
+      await c.nowPlaying();
+      expect(calls.where((p) => p.endsWith('/items')), isEmpty);
+
+      // With shuffle on, the playlist order isn't what's next.
+      routes['/v1/me/player'] = {'shuffle_state': true};
+      np = (await c.nowPlaying())!;
+      expect(np.upNext, isEmpty);
+    });
+  });
+
   test('track keys ignore remaster and version tags', () {
     expect(NowPlaying.trackKey('Queen', "Don't Stop Me Now - Remastered 2011"),
         NowPlaying.trackKey('queen', "Don't Stop Me Now"));

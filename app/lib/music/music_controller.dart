@@ -234,6 +234,9 @@ class MusicController extends ChangeNotifier {
 
   bool _polling = false;
 
+  @visibleForTesting
+  Future<void> pollSongForTest() => _pollSong();
+
   Future<void> _pollSong() async {
     if (_polling) return;
     _polling = true;
@@ -256,16 +259,40 @@ class MusicController extends ChangeNotifier {
       // sign-in and with any player. Use both when they agree.
       NowPlaying? song;
       if (fromSpotify != null && fromSystem != null) {
-        song = fromSpotify.sameTrack(fromSystem)
+        song = _sameSong(fromSpotify, fromSystem)
             ? fromSpotify
             : (fromSystem.playing ? fromSystem : fromSpotify);
       } else {
         song = fromSpotify ?? fromSystem;
       }
+      // A poll that missed the queue (a failed call, or Spotify a step
+      // behind) keeps the up next already known for this song.
+      final known = nowPlaying;
+      if (song != null &&
+          song.upNext.isEmpty &&
+          known != null &&
+          known.upNext.isNotEmpty &&
+          _sameSong(song, known)) {
+        song = song.mergedWith(known);
+      }
       setNowPlaying(song);
     } finally {
       _polling = false;
     }
+  }
+
+  /// Same song from two sources. Windows can name the artists differently
+  /// from Spotify (only the first, or another separator), so a matching
+  /// title and first artist is enough.
+  static bool _sameSong(NowPlaying a, NowPlaying b) {
+    if (a.sameTrack(b)) return true;
+    String first(String artist) => NowPlaying.trackKey(
+      artist.split(RegExp(r',|&|;| feat\.? | x ')).first,
+      '',
+    );
+    return NowPlaying.trackKey('', a.title) ==
+            NowPlaying.trackKey('', b.title) &&
+        first(a.artist) == first(b.artist);
   }
 
   /// Sets the current song (also used by tests and manual entry).

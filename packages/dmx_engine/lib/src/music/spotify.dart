@@ -82,6 +82,10 @@ class SpotifyClient {
 
   final Map<String, String> _contextNames = {};
 
+  /// Track lists of albums and own playlists, by context URI, for when the
+  /// queue comes back empty.
+  final Map<String, List<({String uri, TrackRef ref})>> _contextTracks = {};
+
   bool get signedIn => tokens != null;
 
   /// The page to open in a browser to sign in.
@@ -200,11 +204,25 @@ class SpotifyClient {
             item['uri'] == null ||
             qNow['uri'] == item['uri'];
         if (sameSong) {
-          next = [
+          final items = [
             for (final i in (qj['queue'] as List? ?? const []))
-              if (i is Map && i['type'] != 'episode') _ref(i),
-          ].take(upNext).toList();
+              if (i is Map && i['type'] != 'episode') i,
+          ];
+          // Spotify sometimes lists the playing song at the front of its
+          // own queue (often several times); that is not what's next.
+          while (items.isNotEmpty &&
+              items.first['uri'] != null &&
+              items.first['uri'] == item['uri']) {
+            items.removeAt(0);
+          }
+          next = [for (final i in items.take(upNext)) _ref(i)];
         }
+      }
+      // Spotify can report an empty queue for playback that was already
+      // running (for example resumed from the last session) until the
+      // next song starts. Fall back to the album or playlist order.
+      if (next.isEmpty && context != null) {
+        next = await _nextInContext(context, item, upNext);
       }
     }
     return NowPlaying(
@@ -226,6 +244,52 @@ class SpotifyClient {
   }
 
   TrackRef _ref(Map item) => _track(item);
+
+  /// The songs after [item] in its album or playlist, when shuffle is off.
+  /// Playlists only list their songs for the playlist's owner (Spotify
+  /// rules since February 2026); others give nothing.
+  Future<List<TrackRef>> _nextInContext(Map context, Map item, int n) async {
+    final uri = context['uri'] as String?;
+    final type = context['type'] as String?;
+    final current = item['uri'] as String?;
+    if (uri == null || current == null) return const [];
+    if (type != 'album' && type != 'playlist') return const [];
+    var tracks = _contextTracks[uri];
+    if (tracks == null) {
+      tracks = await _loadContext(type!, uri.split(':').last);
+      _contextTracks[uri] = tracks;
+    }
+    final at = tracks.indexWhere((t) => t.uri == current);
+    if (at < 0) return const [];
+    // With shuffle on, the album or playlist order isn't what plays next.
+    final player = await _get('/me/player');
+    if (!player.ok || player.body.isEmpty) return const [];
+    if ((player.json as Map)['shuffle_state'] != false) return const [];
+    return [for (final t in tracks.skip(at + 1).take(n)) t.ref];
+  }
+
+  Future<List<({String uri, TrackRef ref})>> _loadContext(
+      String type, String id) async {
+    final out = <({String uri, TrackRef ref})>[];
+    const page = 50;
+    for (var offset = 0; offset < 500; offset += page) {
+      final res = await _get(
+        type == 'album' ? '/albums/$id/tracks' : '/playlists/$id/items',
+        {'limit': '$page', 'offset': '$offset'},
+      );
+      if (!res.ok || res.body.isEmpty) break;
+      final items = (res.json as Map)['items'] as List? ?? const [];
+      for (final e in items) {
+        if (e is! Map) continue;
+        // Playlist entries wrap the song in `item` (`track` before 2026).
+        final t = type == 'album' ? e : (e['item'] ?? e['track']);
+        if (t is! Map || t['type'] == 'episode' || t['uri'] == null) continue;
+        out.add((uri: t['uri'] as String, ref: _track(t)));
+      }
+      if (items.length < page) break;
+    }
+    return out;
+  }
 
   TrackRef _track(Map item) => TrackRef(
         (item['name'] as String?) ?? '',
