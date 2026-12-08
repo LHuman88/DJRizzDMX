@@ -361,6 +361,74 @@ void main() {
     });
   });
 
+  group('BuskPlayer song sections', () {
+    BuskSection sec(String name, int energy) =>
+        BuskSection(name: name, energy: energy, looks: const []);
+    final song = BuskDesign(
+      summary: '',
+      palette: const [],
+      sections: [
+        sec('intro', 2),
+        sec('verse', 3),
+        sec('chorus', 3),
+        sec('build', 4),
+        sec('drop', 5),
+      ],
+    );
+    BeatEvent beat(int i) =>
+        BeatEvent(index: i, time: i * 0.5, bpm: 124, isDownbeat: i % 4 == 0);
+
+    List<String> play(BuskPlayer p, MusicState m, int beats) {
+      final seen = [p.section.name];
+      for (var i = 1; i <= beats; i++) {
+        if (p.onBeat(beat(i), m)) seen.add(p.section.name);
+      }
+      return seen;
+    }
+
+    test('steady energy still steps through the sections that fit', () {
+      // Energy 0.5 is level 3: verse and chorus share it; intro and build
+      // are one level away. Before, only the verse ever played.
+      const steady =
+          MusicState(bpm: 124, confidence: 1, energy: 0.5, silent: false);
+      final p = BuskPlayer(rig, song, changeRate: 1)
+        ..load(song, energyLevel: 3);
+      final seen = play(p, steady, 32 * 5);
+      expect(seen.take(5), ['verse', 'chorus', 'build', 'intro', 'verse']);
+      expect(seen, isNot(contains('drop'))); // Two levels too high.
+    });
+
+    test('changes only on phrase starts', () {
+      const steady =
+          MusicState(bpm: 124, confidence: 1, energy: 0.5, silent: false);
+      final p = BuskPlayer(rig, song, changeRate: 1)
+        ..load(song, energyLevel: 3);
+      for (var i = 1; i <= 200; i++) {
+        if (p.onBeat(beat(i), steady)) expect(i % 32, 0);
+      }
+    });
+
+    test('with no audio the free clock steps through every section', () {
+      final p = BuskPlayer(rig, song, changeRate: 0.5)
+        ..load(song, energyLevel: 3);
+      final seen = [p.section.name];
+      for (var i = 1; i <= 64 * 5; i++) {
+        if (p.onFreeBeat(i)) seen.add(p.section.name);
+      }
+      expect(seen, ['verse', 'chorus', 'build', 'drop', 'intro', 'verse']);
+    });
+
+    test('a beat count from another clock does not block changes', () {
+      final p = BuskPlayer(rig, song, changeRate: 1)
+        ..load(song, energyLevel: 3, beat: 5000);
+      var changed = false;
+      for (var i = 1; i <= 64 && !changed; i++) {
+        changed = p.onFreeBeat(i);
+      }
+      expect(changed, isTrue);
+    });
+  });
+
   group('BuskDesigner', () {
     test('sends a structured-output request and parses the reply', () async {
       late Map<String, dynamic> sent;

@@ -98,33 +98,71 @@ class BuskPlayer {
 
   /// Call on every beat. Changes section on phrase boundaries to the one
   /// that best matches the live energy, or on the next bar after a big
-  /// energy jump (a drop or a breakdown). Returns true if it changed.
+  /// energy jump (a drop or a breakdown). When the energy stays level, it
+  /// still steps through the song's sections that fit (intro, verse,
+  /// chorus…) once a phrase has played, so the show never sits on one look.
+  /// Returns true if it changed.
   bool onBeat(BeatEvent beat, MusicState music) {
-    if (_held != null || music.silent) return false;
-    final level = music.energyLevel;
-    final target = design.sections.indexOf(design.sectionFor(level));
-    if (target == _section) {
-      _pendingLevel = 0;
-      return false;
-    }
-    final barStart = (beat.index - music.downbeatOffset) % 4 == 0;
-    final phraseStart = (beat.index - music.downbeatOffset) % phraseBeats == 0;
-    final jump = (design.sections[target].energy - section.energy).abs() >= 2;
-    // A jump must last a whole bar before it counts, so one loud hit
-    // doesn't flip the look.
-    if (jump) {
-      _pendingLevel++;
-    } else {
-      _pendingLevel = 0;
-    }
-    final sinceLast = beat.index - _lastSwitchBeat;
-    if ((phraseStart && sinceLast >= 16) ||
-        (jump && barStart && _pendingLevel >= 4)) {
+    if (music.silent) return false;
+    return _step(beat.index - music.downbeatOffset, music.energyLevel);
+  }
+
+  /// Call on every beat of the free-running clock when there is no audio
+  /// (or it has gone quiet): steps through the sections in order, one per
+  /// phrase. Returns true if it changed.
+  bool onFreeBeat(int index) => _step(index, null);
+
+  bool _step(int i, int? level) {
+    if (_held != null) return false;
+    final sections = design.sections;
+    if (sections.length < 2) return false;
+    // Audio and the free clock count beats separately: re-base when the
+    // count goes backwards, so a switch is never blocked for good.
+    if (i < _lastSwitchBeat) _lastSwitchBeat = i;
+    final sinceLast = i - _lastSwitchBeat;
+    final barStart = i % 4 == 0;
+    final phraseStart = i % phraseBeats == 0;
+
+    void switchTo(int target) {
       _section = target;
-      _sectionStartBeat = beat.index;
-      _lastSwitchBeat = beat.index;
+      _sectionStartBeat = i;
+      _lastSwitchBeat = i;
       _pendingLevel = 0;
-      return true;
+    }
+
+    // Sections that suit this energy (within a level), in song order.
+    bool fits(BuskSection s) => level == null || (s.energy - level).abs() <= 1;
+
+    if (level != null) {
+      final target = sections.indexOf(design.sectionFor(level));
+      final jump = (sections[target].energy - section.energy).abs() >= 2;
+      // A jump must last a whole bar before it counts, so one loud hit
+      // doesn't flip the look.
+      _pendingLevel = jump ? _pendingLevel + 1 : 0;
+      if (jump && barStart && _pendingLevel >= 4) {
+        switchTo(target);
+        return true;
+      }
+      // The current look doesn't suit the energy: change on the phrase.
+      if (!fits(section) && phraseStart && sinceLast >= 16) {
+        switchTo(target);
+        return true;
+      }
+    }
+
+    // The look suits the energy: after a phrase, step to the next section
+    // that also fits. The bar fallback covers a phrase start that was
+    // missed when the downbeat estimate moved.
+    if (fits(section) &&
+        ((phraseStart && sinceLast >= phraseBeats) ||
+            (barStart && sinceLast >= 2 * phraseBeats))) {
+      for (var k = 1; k < sections.length; k++) {
+        final j = (_section + k) % sections.length;
+        if (fits(sections[j])) {
+          switchTo(j);
+          return true;
+        }
+      }
     }
     return false;
   }

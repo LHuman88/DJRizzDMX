@@ -102,6 +102,58 @@ void main() {
     expect(calls, contains('POST /api/token'));
   });
 
+  test(
+      'up next skips episodes, and is dropped if the song changed between '
+      'the two calls', () async {
+    var queueNow = 'spotify:track:1';
+    Future<HttpResult> fake(String method, Uri url,
+        {Map<String, String> headers = const {},
+        String? body,
+        Duration timeout = const Duration(seconds: 30)}) async {
+      Map t(String name, String uri, [String type = 'track']) => {
+            'type': type,
+            'name': name,
+            'uri': uri,
+            'artists': [
+              {'name': 'A'},
+            ],
+          };
+      switch (url.path) {
+        case '/v1/me/player/currently-playing':
+          return HttpResult(
+              200, jsonEncode({'item': t('One', 'spotify:track:1')}));
+        case '/v1/me/player/queue':
+          return HttpResult(
+              200,
+              jsonEncode({
+                'currently_playing': t('Now', queueNow),
+                'queue': [
+                  t('Pod', 'spotify:episode:9', 'episode'),
+                  t('Two', 'spotify:track:2'),
+                  t('Three', 'spotify:track:3'),
+                ],
+              }));
+      }
+      return const HttpResult(404, '');
+    }
+
+    final c = SpotifyClient(
+      clientId: 'abc',
+      transport: fake,
+      tokens: SpotifyTokens(
+          accessToken: 'a',
+          refreshToken: 'r',
+          expiresAt: DateTime.now().add(const Duration(hours: 1))),
+    );
+    var np = (await c.nowPlaying(upNext: 1))!;
+    expect(np.upNext.single.title, 'Two');
+
+    queueNow = 'spotify:track:2'; // Spotify moved on between the calls.
+    np = (await c.nowPlaying())!;
+    expect(np.title, 'One');
+    expect(np.upNext, isEmpty);
+  });
+
   test('track keys ignore remaster and version tags', () {
     expect(NowPlaying.trackKey('Queen', "Don't Stop Me Now - Remastered 2011"),
         NowPlaying.trackKey('queen', "Don't Stop Me Now"));

@@ -191,11 +191,20 @@ class SpotifyClient {
     if (upNext > 0) {
       final q = await _get('/me/player/queue');
       if (q.ok && q.body.isNotEmpty) {
-        next = [
-          for (final i
-              in ((q.json as Map)['queue'] as List? ?? const []).take(upNext))
-            if (i is Map && i['type'] != 'episode') _ref(i),
-        ];
+        final qj = q.json as Map;
+        // Two separate calls: if the song changed in between, this queue
+        // starts after a different song. Skip it; the next poll is fresh.
+        final qNow = qj['currently_playing'] as Map?;
+        final sameSong = qNow == null ||
+            qNow['uri'] == null ||
+            item['uri'] == null ||
+            qNow['uri'] == item['uri'];
+        if (sameSong) {
+          next = [
+            for (final i in (qj['queue'] as List? ?? const []))
+              if (i is Map && i['type'] != 'episode') _ref(i),
+          ].take(upNext).toList();
+        }
       }
     }
     return NowPlaying(
