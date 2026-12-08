@@ -260,9 +260,20 @@ class AiBuskController extends ChangeNotifier {
       _lastFreeBeat = null;
     }
     // The song's own clock drives the timeline when we know where we are.
+    _crossfadeAhead();
     final track = designTrack;
-    final at = track != null && track.sameTrack(music.nowPlaying)
+    final early = _early;
+    final np = music.nowPlaying;
+    final at = track != null && track.sameTrack(np)
         ? music.songSeconds
+        // Started early on a crossfade: the next song's clock runs from
+        // where it began on this one's.
+        : early != null &&
+              track != null &&
+              track.key == early.key &&
+              np?.key == early.fromKey &&
+              music.songSeconds != null
+        ? music.songSeconds! - early.cutAt
         : null;
     // The latency trim moves changes earlier, like the beat grid, so they
     // land with the sound in the room rather than after it.
@@ -476,8 +487,55 @@ class AiBuskController extends ChangeNotifier {
     await _askClaude(song, apply: false, force: force, rethrowErrors: true);
   }
 
+  /// The next song, when its design started on time at the crossfade,
+  /// before the player said it was playing: its key, the song it follows
+  /// and where on that song it began.
+  ({String key, String fromKey, double cutAt})? _early;
+
+  /// With a crossfade, the next song starts that many seconds before this
+  /// one ends, and the player only says so a poll later. When the next
+  /// song in the queue already has a design, start it right on time.
+  void _crossfadeAhead() {
+    final np = music.nowPlaying;
+    final s = music.songSeconds;
+    final d = np?.duration;
+    final fade = music.crossfade;
+    final r = busRig;
+    if (np == null || s == null || d == null || r == null) return;
+    if (fade < 0.5 || np.upNext.isEmpty || !np.playing) return;
+    final track = designTrack;
+    if (track == null || !track.sameTrack(np)) return;
+    final cut = d.inMilliseconds / 1000 - fade;
+    if (s < cut || s > cut + fade) return;
+    final next = np.upNext.first;
+    if (next.key == np.key) return;
+    final cached = _cached(next.key, r);
+    // No design ready: the lights move on when the player says so.
+    if (cached == null) return;
+    _early = (key: next.key, fromKey: np.key, cutAt: cut);
+    _apply(
+      cached,
+      NowPlaying(
+        title: next.title,
+        artist: next.artist,
+        duration: next.duration,
+        playlist: np.playlist,
+        source: 'queue',
+      ),
+    );
+  }
+
   Future<void> _onTrack(NowPlaying song) async {
     if (!running) return;
+    final early = _early;
+    _early = null;
+    if (early != null &&
+        early.key == song.key &&
+        (designTrack?.sameTrack(song) ?? false)) {
+      // Already playing its design since the crossfade began.
+      _lookAhead();
+      return;
+    }
     final d = await _designFor(song);
     _apply(d, song);
     _lookAhead();

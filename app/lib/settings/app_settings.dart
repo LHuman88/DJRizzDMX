@@ -36,6 +36,13 @@ class AppSettings extends ChangeNotifier {
   /// save it in the song's file.
   bool learnSongs = true;
 
+  /// The player's crossfade between songs in seconds (Spotify: Settings >
+  /// Playback > Crossfade songs), or -1 to detect it at each song change.
+  double crossfadeSeconds = -1;
+
+  /// The crossfade last detected, kept for next time.
+  double detectedCrossfade = 0;
+
   /// Uses ANTHROPIC_API_KEY from the environment when no key is saved.
   String get effectiveClaudeKey {
     if (claudeApiKey.isNotEmpty) return claudeApiKey;
@@ -57,6 +64,8 @@ class AppSettings extends ChangeNotifier {
     'biases': biases.toJson(),
     'lookAhead': lookAhead,
     'learnSongs': learnSongs,
+    'crossfadeSeconds': crossfadeSeconds,
+    'detectedCrossfade': detectedCrossfade,
   };
 
   void _fromJson(Map j) {
@@ -70,6 +79,13 @@ class AppSettings extends ChangeNotifier {
     if (j['biases'] is Map) biases = BuskBiases.fromJson(j['biases'] as Map);
     lookAhead = (j['lookAhead'] as bool?) ?? true;
     learnSongs = (j['learnSongs'] as bool?) ?? true;
+    crossfadeSeconds = ((j['crossfadeSeconds'] as num?) ?? -1).toDouble().clamp(
+      -1,
+      12,
+    );
+    detectedCrossfade = ((j['detectedCrossfade'] as num?) ?? 0)
+        .toDouble()
+        .clamp(0, 12);
   }
 
   Future<void> load() async {

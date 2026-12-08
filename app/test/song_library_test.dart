@@ -346,4 +346,188 @@ void main() {
     expect(music.songSeconds, closeTo(40, 0.05));
     music.dispose();
   });
+
+  test('crossfade: detected at the change, the outgoing song is cut where '
+      'the next began, and the mixed start of the next is skipped', () async {
+    final settings = AppSettings();
+    final music = MusicController(
+      settings: settings,
+      audio: FakeAudio(),
+      system: NoSong(),
+    );
+    final songs = SongLibrary(
+      store: SongStore(dir),
+      learnSongs: () => settings.learnSongs,
+    );
+    await songs.load();
+    songs.attach(music);
+    await music.listen(AudioSourceKind.loopback);
+    const rate = 48000;
+    final a = kicks(124, 60);
+    final b = kicks(100, 60);
+    NowPlaying song(String t, double pos) => NowPlaying(
+      title: t,
+      artist: 'DJ',
+      duration: const Duration(seconds: 60),
+      position: Duration(milliseconds: (pos * 1000).round()),
+    );
+    // Plays [title] from [from] to [to] s on its own clock; the room hears
+    // the outgoing song A from [aAt] and the incoming B from [bAt] (null:
+    // not playing), mixed.
+    Future<void> play(
+      String title,
+      double from,
+      double to, {
+      double? aAt,
+      double? bAt,
+    }) async {
+      const step = 0.2;
+      for (var t = from; t < to - 1e-9; t += step) {
+        music.setNowPlaying(song(title, t));
+        final n = (step * rate).round();
+        final mix = Float64List(n);
+        void add(Float64List src, double? at) {
+          if (at == null) return;
+          final i0 = ((at + t - from) * rate).round();
+          for (var i = 0; i < n && i0 + i < src.length; i++) {
+            mix[i] += src[i0 + i];
+          }
+        }
+
+        add(a, aAt);
+        add(b, bAt);
+        music.feed(mix);
+        await Future<void>.delayed(Duration.zero);
+      }
+    }
+
+    // A plays alone; the 6 s crossfade starts at 54 s; the player reports
+    // B four seconds late; B carries on alone from its 6 s.
+    await play('A', 0, 54, aAt: 0);
+    await play('A', 54, 58, aAt: 54, bAt: 0);
+    expect(settings.detectedCrossfade, 0);
+    await play('B', 4, 6, aAt: 58, bAt: 4);
+    expect(settings.detectedCrossfade, closeTo(6, 0.01));
+    expect(music.crossfade, closeTo(6, 0.01));
+    expect(music.lastChange!.cutAt, closeTo(54, 0.3));
+    await play('B', 6, 60, bAt: 6);
+    music.setNowPlaying(song('C', 0));
+    for (
+      var i = 0;
+      i < 100 && songs.stateOf(song('B', 0).key) != SongState.learned;
+      i++
+    ) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+
+    final mapA = songs.mapFor(song('A', 0).key)!;
+    final mapB = songs.mapFor(song('B', 0).key)!;
+    expect(mapA.bpm, closeTo(124, 0.5));
+    expect(mapB.bpm, closeTo(100, 0.5));
+    // Nothing of A learned after the crossfade began, nor of B before it
+    // ended.
+    final step = mapA.energyStep;
+    for (var i = 0; i < mapA.energy.length; i++) {
+      if (i * step >= 54) {
+        expect(mapA.energy[i], isNull, reason: 'A at ${i * step}');
+      }
+    }
+    for (var i = 0; i < mapB.energy.length; i++) {
+      if ((i + 1) * step <= 6.5) {
+        expect(mapB.energy[i], isNull, reason: 'B at ${i * step}');
+      }
+    }
+
+    // Both saved before the folder goes.
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+
+    // Set by hand, the crossfade wins over the detected one.
+    await settings.update((s) => s.crossfadeSeconds = 0);
+    expect(music.crossfade, 0);
+    await music.stopListening(remember: false);
+    songs.dispose();
+    music.dispose();
+  });
+
+  test('crossfade: AI Busk starts the next song\'s design as the crossfade '
+      'starts, and keeps it when the player catches up', () async {
+    final fake = FakeConnection();
+    final rig = RigController(fake);
+    final settings = AppSettings()
+      ..claudeApiKey = 'k'
+      ..crossfadeSeconds = 6;
+    final music = MusicController(
+      settings: settings,
+      audio: FakeAudio(),
+      system: NoSong(),
+    );
+    final songs = SongLibrary(lyrics: fakeLyrics());
+    var requests = 0;
+    final busk = AiBuskController(
+      rig: rig,
+      music: music,
+      settings: settings,
+      songs: songs,
+      designer: (key, effort) => BuskDesigner(
+        apiKey: key,
+        effort: effort,
+        transport:
+            (
+              method,
+              url, {
+              headers = const {},
+              body,
+              timeout = const Duration(seconds: 30),
+            }) async {
+              requests++;
+              return HttpResult(200, designReply());
+            },
+      ),
+    );
+    const next = TrackRef('Next', 'DJ', duration: Duration(seconds: 90));
+    NowPlaying first(double pos) => NowPlaying(
+      title: 'First',
+      artist: 'DJ',
+      duration: const Duration(seconds: 60),
+      position: Duration(milliseconds: (pos * 1000).round()),
+      upNext: const [next],
+    );
+    music.setNowPlaying(first(40));
+    await busk.prepare(first(40));
+    await busk.prepare(
+      const NowPlaying(
+        title: 'Next',
+        artist: 'DJ',
+        duration: Duration(seconds: 90),
+      ),
+    );
+    expect(requests, 2);
+    await busk.start();
+    expect(busk.designTrack!.title, 'First');
+    expect(music.nearSongEnd, isFalse);
+
+    // 54 s: the crossfade begins; the lights move on with it.
+    music.setNowPlaying(first(54.2));
+    expect(music.nearSongEnd, isTrue);
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(busk.designTrack!.title, 'Next');
+
+    // The player says so a moment later: no reload, no new request.
+    music.setNowPlaying(
+      const NowPlaying(
+        title: 'Next',
+        artist: 'DJ',
+        duration: Duration(seconds: 90),
+        position: Duration(milliseconds: 1200),
+      ),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(busk.designTrack!.title, 'Next');
+    expect(requests, 2);
+    busk.stop();
+    busk.dispose();
+    songs.dispose();
+    music.dispose();
+    rig.dispose();
+  });
 }

@@ -625,9 +625,25 @@ class SongLearner {
     return min(1, _bins.length / (d / step).ceil());
   }
 
+  /// Nothing before this many seconds into the song is learned: with a
+  /// crossfade, the start of a song plays over the end of the last one.
+  double ignoreBefore = 0;
+
+  /// Beats a little longer, while the tracker lets go of the last song's
+  /// tempo.
+  static const beatSettle = 3.0;
+
+  /// Forgets everything heard from [seconds] into the song on: the next
+  /// song began there (a crossfade, or the app learning of the change a
+  /// poll late), so what followed was not this song alone.
+  void trimFrom(double seconds) {
+    _bins.removeWhere((i, _) => (i + 1) * step > seconds);
+    _beats.removeWhere((b) => b.t >= seconds);
+  }
+
   /// One audio read at [songSeconds] into the song.
   void addAudio(double songSeconds, MusicState s) {
-    if (s.silent || songSeconds < 0) return;
+    if (s.silent || songSeconds < ignoreBefore) return;
     final d = durationSeconds;
     if (d != null && songSeconds > d + 1) return;
     final i = (songSeconds / step).floor();
@@ -641,7 +657,7 @@ class SongLearner {
   /// Only beats while the tracker is locked count.
   void addBeat(double songSeconds, BeatEvent beat,
       {required bool locked, double bpm = 0}) {
-    if (!locked) return;
+    if (!locked || songSeconds < ignoreBefore + beatSettle) return;
     final t = bpm > 0 ? bpm : beat.bpm;
     if (t <= 40 || t > 250) return;
     _beats.add((t: songSeconds, bpm: t, down: beat.isDownbeat));

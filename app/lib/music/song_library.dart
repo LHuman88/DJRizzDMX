@@ -295,10 +295,13 @@ class SongLibrary extends ChangeNotifier {
         );
         _learnerTrack = np;
         _learnerKey = r.key;
-        _learner = SongLearner(
-          durationSeconds:
-              r.map.durationSeconds ?? np.duration!.inMilliseconds / 1000,
-        );
+        _learner =
+            SongLearner(
+                durationSeconds:
+                    r.map.durationSeconds ?? np.duration!.inMilliseconds / 1000,
+              )
+              // With a crossfade, the song's start plays over the last one.
+              ..ignoreBefore = m.crossfade > 0 ? m.crossfade + 0.5 : 0;
       }
     }
     final l = _learner;
@@ -345,6 +348,12 @@ class SongLibrary extends ChangeNotifier {
     _learnerKey = null;
     _learnerTrack = null;
     if (l == null || key == null) return;
+    // The next song began here (its crossfade, or a poll before the
+    // change was seen): what followed wasn't this song alone.
+    final change = _music?.lastChange;
+    if (change != null && change.fromKey == key) {
+      l.trimFrom(change.cutAt - 0.25);
+    }
     final r = _songs[key];
     // A few seconds (skipping through) isn't worth a file.
     if (r == null || l.secondsHeard < 10) return;
@@ -367,8 +376,17 @@ class SongLibrary extends ChangeNotifier {
   /// Saves the song being learned now (the app is closing).
   Future<void> flush() => _finish();
 
+  bool _disposed = false;
+
+  /// A save can finish after the app closed the library.
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
+
   @override
   void dispose() {
+    _disposed = true;
     _music?.removeListener(_onMusic);
     _beatSub?.cancel();
     _learned.close();
