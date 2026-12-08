@@ -92,7 +92,7 @@ final class DjrizzAudio: NSObject {
       let session = AVAudioSession.sharedInstance()
       // Mix with other apps so music playing on the iPad keeps playing.
       try session.setCategory(
-        .playAndRecord, mode: .default,
+        .playAndRecord, mode: .measurement,
         options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP])
       try session.setActive(true)
     #endif

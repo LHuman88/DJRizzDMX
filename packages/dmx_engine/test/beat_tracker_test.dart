@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'package:dmx_engine/dmx_engine.dart';
 import 'package:test/test.dart';
 
+import 'music_synth.dart';
+
 /// A synthetic dance loop: kick on every beat, hi-hat on the off-beats,
 /// a quiet pad, and a little noise. Returns the samples and kick times.
 (Float64List, List<double>) synthLoop({
@@ -65,7 +67,7 @@ void main() {
       expect(late.length, greaterThan(5));
       for (final b in late) {
         final nearest = kicks.map((k) => (k - b.time).abs()).reduce(min);
-        expect(nearest, lessThan(0.035), reason: '$b');
+        expect(nearest, lessThan(0.02), reason: '$b');
       }
     });
   }
@@ -150,5 +152,131 @@ void main() {
           Float32List.sublistView(stereo, i, min(stereo.length, i + 1920)), 2);
     }
     expect(tracker.state.bpm, closeTo(120, 2));
+  });
+
+  /// Locked share of the time after the first [warmup] seconds, and the
+  /// share with the right tempo.
+  (double, double) lockStats(BeatTracker t, SynthTrack track,
+      {double warmup = 8}) {
+    var locked = 0, right = 0, total = 0;
+    final s = track.samples;
+    final step = (track.sampleRate / 50).round();
+    final bpm = 60 / (track.beats[1] - track.beats[0]);
+    for (var i = 0; i < s.length; i += step) {
+      t.addSamples(Float64List.sublistView(s, i, min(s.length, i + step)));
+      if (i < warmup * track.sampleRate) continue;
+      total++;
+      if (t.state.locked) locked++;
+      if ((t.state.bpm / bpm - 1).abs() < 0.03) right++;
+    }
+    return (locked / total, right / total);
+  }
+
+  group('real-world music', () {
+    // Each style in a clean line-in and in a "mic across a noisy, echoey
+    // room" setting: quiet, background noise, sloppy timing, room tail.
+    // Before the lock hysteresis and bar-level confidence, the room
+    // setting locked about 60% of the time on pop and hip-hop.
+    for (final style in Style.values) {
+      for (final bpm in const [100.0, 128.0]) {
+        for (final room in [false, true]) {
+          final where = room ? 'through a room mic' : 'on line-in';
+          test('${style.name} at ${bpm.round()} BPM $where stays locked', () {
+            final track = synthMusic(
+              style: style,
+              bpm: bpm,
+              seconds: 30,
+              level: room ? 0.05 : 0.5,
+              noise: room ? 0.008 : 0.01,
+              jitter: room ? 0.015 : 0.008,
+              room: room ? 0.6 : 0.3,
+              seed: bpm.round() + style.index,
+            );
+            final (locked, right) = lockStats(BeatTracker(), track);
+            expect(locked, greaterThan(0.95), reason: 'locked $locked');
+            expect(right, greaterThan(0.95), reason: 'right tempo $right');
+          });
+        }
+      }
+    }
+
+    test('syncopated hip-hop and breaks get the tempo, not 2:3 of it', () {
+      for (final (style, bpm) in [
+        (Style.hiphop, 124.0),
+        (Style.breakbeat, 124.0),
+        (Style.breakbeat, 140.0),
+      ]) {
+        final track = synthMusic(style: style, bpm: bpm, seconds: 24);
+        final t = BeatTracker();
+        lockStats(t, track);
+        expect(t.state.bpm, closeTo(bpm, bpm * 0.015),
+            reason: '${style.name} $bpm');
+      }
+    });
+
+    test('locks within 6 seconds of the music starting', () {
+      final track = synthMusic(style: Style.pop, bpm: 120, seconds: 10);
+      final t = BeatTracker();
+      double? lockedAt;
+      final s = track.samples;
+      for (var i = 0; i < s.length && lockedAt == null; i += 960) {
+        t.addSamples(Float64List.sublistView(s, i, min(s.length, i + 960)));
+        if (t.state.locked) lockedAt = t.state.time;
+      }
+      expect(lockedAt, isNotNull);
+      expect(lockedAt, lessThan(6));
+    });
+
+    test('holds lock and the beat grid through a 4 second breakdown', () {
+      final t = BeatTracker();
+      final a = synthMusic(style: Style.house, bpm: 126, seconds: 16);
+      lockStats(t, a);
+      expect(t.state.locked, isTrue);
+      final breakdown = synthMusic(
+          style: Style.house, bpm: 126, seconds: 4, drums: false, seed: 2);
+      for (var i = 0; i < breakdown.samples.length; i += 960) {
+        t.addSamples(Float64List.sublistView(
+            breakdown.samples, i, min(breakdown.samples.length, i + 960)));
+        expect(t.state.locked, isTrue, reason: 'at ${t.state.time}');
+      }
+      expect(t.state.bpm, closeTo(126, 2));
+    });
+
+    test('drops lock once the music stops', () {
+      final t = BeatTracker();
+      lockStats(t, synthMusic(style: Style.house, bpm: 126, seconds: 12));
+      expect(t.state.locked, isTrue);
+      feed(t, Float64List(48000 * 3));
+      expect(t.state.locked, isFalse);
+    });
+  });
+
+  test('speech and a noisy crowd never lock', () {
+    for (var seed = 1; seed <= 3; seed++) {
+      for (final sound in [
+        synthSpeech(seconds: 30, seed: seed),
+        synthCrowd(seconds: 30, seed: seed),
+      ]) {
+        final t = BeatTracker();
+        for (var i = 0; i < sound.length; i += 960) {
+          t.addSamples(
+              Float64List.sublistView(sound, i, min(sound.length, i + 960)));
+          expect(t.state.locked, isFalse,
+              reason: 'seed $seed at ${t.state.time}s, '
+                  'confidence ${t.state.confidence}');
+        }
+      }
+    }
+  });
+
+  test('a hand-built state still uses the confidence threshold', () {
+    expect(const MusicState(bpm: 120, confidence: 0.3, silent: false).locked,
+        isTrue);
+    expect(const MusicState(bpm: 120, confidence: 0.1, silent: false).locked,
+        isFalse);
+    expect(
+        const MusicState(bpm: 120, confidence: 0.1, silent: false, locked: true)
+            .locked,
+        isTrue);
   });
 }

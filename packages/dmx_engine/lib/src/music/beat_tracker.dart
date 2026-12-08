@@ -18,7 +18,8 @@ class MusicState {
     this.high = 0,
     this.silent = true,
     this.time = 0,
-  });
+    bool? locked,
+  }) : _locked = locked;
 
   /// Tempo in beats per minute, 0 when unknown.
   final double bpm;
@@ -60,12 +61,18 @@ class MusicState {
   /// 0–3: the beat's place in the bar, 0 = downbeat.
   int get beatInBar => (beatCount - downbeatOffset) % 4;
 
-  /// Confidence needed before the tempo drives the lights. Steady music
-  /// scores 0.3–0.8; noise, speech and random hits stay under about 0.12.
+  /// Confidence needed before the tempo drives the lights, when no lock
+  /// state is given. Steady music scores 0.3–0.9; noise, speech and random
+  /// hits stay under about 0.19.
   static const lockConfidence = 0.2;
 
-  /// True when the tempo is confident enough to drive the lights.
-  bool get locked => bpm > 0 && confidence >= lockConfidence && !silent;
+  final bool? _locked;
+
+  /// True when the tempo is sure enough to drive the lights. The tracker
+  /// sets this with hysteresis (see [BeatTracker]); a state built by hand
+  /// falls back to comparing [confidence] with [lockConfidence].
+  bool get locked =>
+      bpm > 0 && !silent && (_locked ?? confidence >= lockConfidence);
 
   /// Energy as a 1–5 level, the scale AI Busk sections use.
   int get energyLevel => (1 + (energy.clamp(0.0, 1.0) * 4)).round();
@@ -99,9 +106,11 @@ class BeatEvent {
 ///
 /// Method: a spectral-flux onset envelope (bass weighted), tempo from the
 /// autocorrelation of the last [historySeconds] of that envelope with a
-/// gentle preference for 90–140 BPM, beat phase from a comb filter over the
-/// same window, then a phase-locked beat grid that emits [BeatEvent]s and
-/// nudges itself towards the onsets.
+/// gentle preference for 90–140 BPM (scored at the beat, 2 beats and a
+/// bar, so syncopated grooves are not read at 2:3), beat phase from a comb
+/// filter over the same window, then a phase-locked beat grid that emits
+/// [BeatEvent]s and nudges itself towards the onsets. Lock is gained on
+/// high confidence and a repeated tempo, and held through brief dips.
 class BeatTracker {
   BeatTracker({
     this.sampleRate = 48000,
@@ -118,6 +127,17 @@ class BeatTracker {
     _midEnd = max(_lowEnd + 1, (2000 / binHz).round());
     _highEnd = min(frameSize ~/ 2, (10000 / binHz).round());
     _maxHistory = (historySeconds * _frameRate).round();
+    // Onset bands: each bass bin on its own (the kick lives in 2–3 bins),
+    // then quarter-octave bands up to 10 kHz. Averaging bins into bands
+    // before taking the log keeps background noise from adding flux.
+    final starts = <int>[for (var k = 1; k < _lowEnd; k++) k];
+    var k = _lowEnd.toDouble();
+    while (k < _highEnd) {
+      starts.add(k.floor());
+      k = max(k.floor() + 1.0, k * pow(2, 0.25));
+    }
+    _bandStart = Int32List.fromList([...starts, _highEnd]);
+    _bassBands = _lowEnd - 1;
   }
 
   static const frameSize = 1024;
@@ -132,13 +152,19 @@ class BeatTracker {
   final Float64List _window;
   late final int _lowEnd, _midEnd, _highEnd;
   late final int _maxHistory;
+  late final Int32List _bandStart;
+  late final int _bassBands;
 
   final _samples = Float64List(frameSize);
   int _fill = 0;
   int _frames = 0;
   final _re = Float64List(frameSize);
   final _im = Float64List(frameSize);
-  Float64List? _prevLog;
+  Float64List? _prevLog, _prevLog2;
+
+  /// Slowly falling peak of the band magnitudes, so the onset curve has
+  /// the same shape for a quiet mic as for a loud line input.
+  double _bandRef = 1e-6;
 
   /// Onset envelope, newest last.
   final List<double> _onset = [];
@@ -147,6 +173,20 @@ class BeatTracker {
   double _confidence = 0;
   double _pendingBpm = 0;
   int _pendingCount = 0;
+
+  /// Lock with hysteresis: gained when the confidence is high and the
+  /// tempo has repeated for a few estimates, kept through brief dips (a
+  /// fill, a vocal break, a busy chorus), lost only after a sustained low.
+  bool _locked = false;
+
+  /// Consecutive estimates whose raw tempo agreed with the running one.
+  int _agree = 0;
+
+  /// Seconds the confidence has been under the hold level while locked.
+  double _lowFor = 0;
+
+  /// Raw tempo of the previous estimate.
+  double _lastRaw = 0;
 
   /// Audio time of the next predicted beat, or null with no grid.
   double? _nextBeat;
@@ -164,10 +204,16 @@ class BeatTracker {
     _fill = 0;
     _frames = 0;
     _prevLog = null;
+    _prevLog2 = null;
+    _bandRef = 1e-6;
     _onset.clear();
     _bpm = 0;
     _confidence = 0;
     _pendingCount = 0;
+    _locked = false;
+    _agree = 0;
+    _lowFor = 0;
+    _lastRaw = 0;
     _nextBeat = null;
     _beatCount = 0;
     _barBass.fillRange(0, 4, 0);
@@ -188,6 +234,7 @@ class BeatTracker {
     return MusicState(
       bpm: _bpm,
       confidence: silent ? 0 : _confidence,
+      locked: _locked && !silent,
       beatPhase: phase,
       beatCount: _beatCount,
       downbeatOffset: _downbeat,
@@ -250,11 +297,11 @@ class BeatTracker {
     }
     fft(_re, _im);
 
-    final logMag = Float64List(_highEnd);
+    final mag = Float64List(_highEnd);
     var low = 0.0, mid = 0.0, high = 0.0;
     for (var k = 1; k < _highEnd; k++) {
       final m = sqrt(_re[k] * _re[k] + _im[k] * _im[k]);
-      logMag[k] = log(1 + 100 * m);
+      mag[k] = m;
       if (k < _lowEnd) {
         low += m;
       } else if (k < _midEnd) {
@@ -264,24 +311,44 @@ class BeatTracker {
       }
     }
 
-    // Spectral flux, bass weighted.
-    // Bass and the rest are averaged per bin separately: the bass band
-    // is only a few bins wide but carries the kick.
+    final bands = _bandStart.length - 1;
+    final bandMag = Float64List(bands);
+    var top = 0.0;
+    for (var b = 0; b < bands; b++) {
+      var sum = 0.0;
+      for (var k = _bandStart[b]; k < _bandStart[b + 1]; k++) {
+        sum += mag[k];
+      }
+      bandMag[b] = sum / (_bandStart[b + 1] - _bandStart[b]);
+      top = max(top, bandMag[b]);
+    }
+    // About 10 s to fall by half.
+    _bandRef = max(top, _bandRef * pow(0.5, dt / 10));
+    final logMag = Float64List(bands);
+    for (var b = 0; b < bands; b++) {
+      logMag[b] = log(1 + 1000 * bandMag[b] / _bandRef);
+    }
+
+    // Spectral flux, bass weighted. Bass and the rest are averaged per
+    // band separately: the bass is only a few bands but carries the kick.
+    // Compared with the frame two hops back, which shares no samples with
+    // this one (frames overlap by half), so an attack shows in full.
     var flux = 0.0;
-    final prev = _prevLog;
+    final prev = _prevLog2;
     if (prev != null) {
       var lowFlux = 0.0, restFlux = 0.0;
-      for (var k = 1; k < _highEnd; k++) {
-        final d = logMag[k] - prev[k];
+      for (var b = 0; b < bands; b++) {
+        final d = logMag[b] - prev[b];
         if (d <= 0) continue;
-        if (k < _lowEnd) {
+        if (b < _bassBands) {
           lowFlux += d;
         } else {
           restFlux += d;
         }
       }
-      flux = 3 * lowFlux / (_lowEnd - 1) + restFlux / (_highEnd - _lowEnd);
+      flux = 3 * lowFlux / _bassBands + restFlux / (bands - _bassBands);
     }
+    _prevLog2 = _prevLog;
     _prevLog = logMag;
     _onset.add(_quietFor > 0.5 ? 0 : flux);
     if (_onset.length > _maxHistory) _onset.removeAt(0);
@@ -308,13 +375,16 @@ class BeatTracker {
     }
 
     // Re-estimate tempo and phase twice a second once there is enough.
-    final every = (_frameRate / 2).round();
-    if (_frames % every == 0 && _onset.length >= _frameRate * 4) {
+    if (_frames % _every == 0 && _onset.length >= _frameRate * 4) {
       _estimate();
     }
     if (_quietFor > 4) {
       _confidence = 0;
       _nextBeat = null;
+    }
+    if (_quietFor > 2) {
+      _locked = false;
+      _agree = 0;
     }
     _emitBeats(beats, low);
   }
@@ -347,25 +417,60 @@ class BeatTracker {
     _nextBeat = t;
   }
 
+  /// Confidence (and 3 repeats of the same tempo) needed to gain lock.
+  static const gainConfidence = MusicState.lockConfidence;
+
+  /// Once locked, the lock holds until the confidence has stayed under
+  /// this for [holdSeconds].
+  static const holdConfidence = 0.1;
+  static const holdSeconds = 6.0;
+
+  /// How long after a drum's attack its onset peak shows, in seconds:
+  /// measured on synthetic kicks across 87–150 BPM.
+  static const onsetLag = 0.012;
+
+  /// Re-estimates per second.
+  int get _every => (_frameRate / 2).round();
+
+  /// True when [a] is half, double, 2:3 or 3:2 of [b] (within 4%).
+  static bool _isRelated(double a, double b) {
+    for (final r in const [0.5, 2.0, 2 / 3, 1.5, 0.75, 4 / 3]) {
+      if ((a / b - r).abs() / r < 0.04) return true;
+    }
+    return false;
+  }
+
   void _estimate() {
+    final every = _every;
     final n = _onset.length;
     // Envelope minus its mean, half-wave rectified, lightly blurred.
-    var mean = 0.0;
-    for (final v in _onset) {
-      mean += v;
+    // Envelope minus a local average (about a quarter second), half-wave
+    // rectified: keeps the attacks and drops the sustained wash that
+    // reverb, pads and dense mixes add, which would otherwise flatten
+    // the autocorrelation.
+    final half = max(2, (_frameRate * 0.12).round());
+    final prefix = Float64List(n + 1);
+    for (var i = 0; i < n; i++) {
+      prefix[i + 1] = prefix[i] + _onset[i];
     }
-    mean /= n;
     final e = Float64List(n);
     for (var i = 0; i < n; i++) {
-      e[i] = max(0, _onset[i] - mean);
+      final a = max(0, i - half), b = min(n, i + half + 1);
+      final local = (prefix[b] - prefix[a]) / (b - a);
+      e[i] = max(0, _onset[i] - local);
     }
+    // Light blur so onsets a few ms early or late still line up.
+    const kernel = [0.1, 0.2, 0.4, 0.2, 0.1];
     final s = Float64List(n);
     var energy = 0.0;
     for (var i = 0; i < n; i++) {
-      s[i] = 0.5 * e[i] +
-          0.25 * (i > 0 ? e[i - 1] : 0) +
-          0.25 * (i + 1 < n ? e[i + 1] : 0);
-      energy += s[i] * s[i];
+      var v = 0.0;
+      for (var k = 0; k < kernel.length; k++) {
+        final j = i + k - 2;
+        if (j >= 0 && j < n) v += kernel[k] * e[j];
+      }
+      s[i] = v;
+      energy += v * v;
     }
     if (energy <= 1e-9) return;
     energy /= n;
@@ -395,7 +500,10 @@ class BeatTracker {
       final a = ac(lag);
       final bpm = 60 * _frameRate / lag;
       final prior = exp(-0.5 * pow(log(bpm / 120) / ln2 / 0.9, 2));
-      final score = (a + 0.5 * ac(lag * 2)) * (0.6 + 0.4 * prior);
+      // Scored on how well the envelope repeats at the beat, 2 beats and
+      // a bar: a wrong tempo 2:3 or 3:2 off the true one can match one of
+      // those but not all three.
+      final score = (a + ac(lag * 2) + ac(lag * 4)) * (0.6 + 0.4 * prior);
       sum += a;
       count++;
       if (score > bestScore) {
@@ -405,24 +513,39 @@ class BeatTracker {
       }
     }
     if (bestLag == 0) return;
-    // Refine around the winner.
-    for (var lag = bestLag - step; lag <= bestLag + step; lag += step / 5) {
-      final a = ac(lag);
-      if (a > bestAc) {
-        bestAc = a;
+    // Refine around the winner on the bar-length lag too: a 4-beat lag
+    // pins the period four times as finely as a 1-beat one, and a tempo
+    // a fraction of a percent off drifts the grid off the beat.
+    var bestFine = double.negativeInfinity;
+    final coarse = bestLag;
+    for (var lag = coarse - step; lag <= coarse + step; lag += step / 20) {
+      final f = ac(lag) + ac(lag * 2) + 2 * ac(lag * 4);
+      if (f > bestFine) {
+        bestFine = f;
         bestLag = lag;
       }
     }
+    bestAc = ac(bestLag);
     final bpm = 60 * _frameRate / bestLag;
     final avg = count > 0 ? sum / count : 0;
-    final conf = ((bestAc - avg) / energy).clamp(0.0, 1.0);
+    // Confidence: how far the envelope repeats at the beat, 2 beats and
+    // a bar, above its typical self-similarity. Averaging the three
+    // keeps syncopated grooves (which repeat best per bar) confident and
+    // makes a chance peak in noise much less likely.
+    final rep = (bestAc + ac(bestLag * 2) + ac(bestLag * 4)) / 3;
+    final conf = ((rep - avg) / max(1e-12, energy - avg)).clamp(0.0, 1.0);
 
     // Hysteresis: small drifts blend in; a new tempo must repeat first.
+    // While locked, a tempo related to the current one (half, double,
+    // 2:3 or 3:2, the usual mistakes on syncopated music) must repeat for
+    // longer before it takes over, so a busy bar can't flip the grid.
+    final related = _bpm > 0 && _isRelated(bpm, _bpm);
+    final needed = _locked && related ? 6 : 2;
     if (_bpm == 0 || (bpm - _bpm).abs() / _bpm < 0.04) {
       _bpm = _bpm == 0 ? bpm : _bpm * 0.7 + bpm * 0.3;
       _pendingCount = 0;
     } else if ((bpm - _pendingBpm).abs() / bpm < 0.04) {
-      if (++_pendingCount >= 2) {
+      if (++_pendingCount >= needed) {
         _bpm = bpm;
         _pendingCount = 0;
         _nextBeat = null;
@@ -433,7 +556,24 @@ class BeatTracker {
     }
     _confidence = _confidence * 0.6 + conf * 0.4;
 
-    _alignPhase(e);
+    // Lock state.
+    final steady = _lastRaw > 0 && (bpm - _lastRaw).abs() / bpm < 0.03;
+    _agree = steady ? _agree + 1 : 0;
+    _lastRaw = bpm;
+    final dt = every / _frameRate;
+    if (!_locked) {
+      _lowFor = 0;
+      if (_confidence >= gainConfidence && _agree >= 2) _locked = true;
+    } else {
+      final low = _confidence < holdConfidence && !(steady || related);
+      _lowFor = _confidence < holdConfidence ? _lowFor + dt : 0;
+      if (_lowFor >= holdSeconds || (low && _confidence < holdConfidence / 2)) {
+        _locked = false;
+        _agree = 0;
+      }
+    }
+
+    _alignPhase(s);
   }
 
   /// Finds where the beats fall in the envelope and moves the grid there.
@@ -441,26 +581,37 @@ class BeatTracker {
     final period = _frameRate * 60 / _bpm; // in frames
     final n = e.length;
     final window = min(n, (_frameRate * 4).round());
+    double at(double x) {
+      final i = x.floor();
+      if (i < 0 || i + 1 >= n) return i == n - 1 ? e[i] : 0;
+      final f = x - i;
+      return e[i] * (1 - f) + e[i + 1] * f;
+    }
+
+    // Quarter-frame steps with interpolation: whole-frame steps leave the
+    // grid up to 5 ms off, and the error changes with the tempo.
     var bestOffset = 0.0;
     var best = double.negativeInfinity;
-    for (var off = 0; off < period.ceil(); off++) {
-      var s = 0.0;
+    for (var off = 0.0; off < period; off += 0.25) {
+      var sum = 0.0;
       for (var k = 0;; k++) {
-        final idx = (n - 1 - off - k * period).round();
-        if (idx < n - window || idx < 1) break;
-        // Onsets are a frame wide; take the local peak.
-        s += max(e[idx], max(e[idx - 1], idx + 1 < n ? e[idx + 1] : 0));
+        final x = n - 1 - off - k * period;
+        if (x < n - window || x < 0) break;
+        sum += at(x);
       }
-      if (s > best) {
-        best = s;
-        bestOffset = off.toDouble();
+      if (sum > best) {
+        best = sum;
+        bestOffset = off;
       }
     }
     final periodS = 60 / _bpm;
     // The newest frame's onset value belongs to the hop that just ended;
-    // the onset itself sits about half a hop earlier.
-    final lastBeat =
-        _now - (bestOffset + 0.5) / _frameRate - (frameSize - hop) / sampleRate;
+    // the onset itself sits about half a hop earlier, and the flux (taken
+    // against two hops back) peaks [onsetLag] after the attack starts.
+    final lastBeat = _now -
+        (bestOffset + 0.5) / _frameRate -
+        (frameSize - hop) / sampleRate -
+        onsetLag;
     var target = lastBeat;
     while (target <= _now) {
       target += periodS;
