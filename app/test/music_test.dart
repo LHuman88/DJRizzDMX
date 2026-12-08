@@ -259,6 +259,97 @@ void main() {
     rig.dispose();
   });
 
+  test('AI Busk designs the up-next song ahead, even when the queue '
+      'changes mid-song, and uses it when the song starts', () async {
+    final fake = FakeConnection();
+    final rig = RigController(fake);
+    final settings = AppSettings()..claudeApiKey = 'k';
+    final music = MusicController(
+      settings: settings,
+      audio: FakeAudio(),
+      system: NoSong(),
+    );
+    final prompts = <String>[];
+    final replies = <Completer<void>>[];
+    final busk = AiBuskController(
+      rig: rig,
+      music: music,
+      settings: settings,
+      designer: (key, effort) => BuskDesigner(
+        apiKey: key,
+        effort: effort,
+        transport:
+            (
+              method,
+              url, {
+              headers = const {},
+              body,
+              timeout = const Duration(seconds: 30),
+            }) async {
+              final j = jsonDecode(body!) as Map;
+              prompts.add(jsonEncode(j['messages']));
+              final done = Completer<void>();
+              replies.add(done);
+              await done.future;
+              return HttpResult(200, designReply());
+            },
+      ),
+    );
+    const a = NowPlaying(title: 'One', artist: 'A', playlist: 'Party');
+    music.setNowPlaying(a);
+    await busk.start();
+    expect(prompts, hasLength(1)); // Song A; nothing queued yet.
+    replies[0].complete();
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+
+    // The DJ queues B halfway through A: same song, new up next.
+    music.setNowPlaying(
+      const NowPlaying(
+        title: 'One',
+        artist: 'A',
+        playlist: 'Party',
+        upNext: [TrackRef('Two', 'B')],
+      ),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    expect(prompts, hasLength(2));
+    expect(prompts[1], contains('Two'));
+    expect(prompts[1], isNot(contains('liveAudio')));
+    // Polls with the same up next do not ask again.
+    music.setNowPlaying(
+      const NowPlaying(
+        title: 'One',
+        artist: 'A',
+        upNext: [TrackRef('Two', 'B')],
+      ),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    expect(prompts, hasLength(2));
+
+    // B starts before its design is back: it waits for that request
+    // instead of staying on the fallback.
+    music.setNowPlaying(const NowPlaying(title: 'Two', artist: 'B'));
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    expect(busk.designTrack!.title, 'Two');
+    expect(busk.design!.source, 'fallback');
+    expect(prompts, hasLength(2));
+    replies[1].complete();
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    expect(busk.design!.source, 'claude');
+    expect(busk.designTrack!.title, 'Two');
+
+    // A later queued song that is already cached plays from the cache.
+    music.setNowPlaying(const NowPlaying(title: 'One', artist: 'A'));
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    expect(busk.design!.source, 'cache');
+    expect(prompts, hasLength(2));
+
+    busk.stop();
+    busk.dispose();
+    music.dispose();
+    rig.dispose();
+  });
+
   test('without a key AI Busk still runs on the built-in looks', () async {
     final fake = FakeConnection();
     final rig = RigController(fake);

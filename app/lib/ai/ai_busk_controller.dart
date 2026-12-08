@@ -16,7 +16,9 @@ import '../settings/app_settings.dart';
 /// the built-in fallback, and Claude is asked in the background; its design
 /// replaces the fallback when it arrives. Sections then follow the live
 /// energy on phrase boundaries. With Spotify connected, the next song in the
-/// queue is designed ahead of time.
+/// queue is designed ahead of time: whenever the queue's next song changes
+/// (a new song starts, the DJ queues something mid-song, or Spotify catches
+/// up with Windows), so its design is cached before it plays.
 class AiBuskController extends ChangeNotifier {
   AiBuskController({
     required this.rig,
@@ -29,6 +31,7 @@ class AiBuskController extends ChangeNotifier {
            ((key, effort) => BuskDesigner(apiKey: key, effort: effort)) {
     _trackSub = music.onTrackChanged.listen(_onTrack);
     _beatSub = music.beats.listen(_onBeat);
+    music.addListener(_lookAhead);
   }
 
   final RigController rig;
@@ -62,7 +65,14 @@ class AiBuskController extends ChangeNotifier {
 
   /// Summaries of recent designs, so Claude varies back-to-back songs.
   final List<String> _recent = [];
-  final Set<String> _inFlight = {};
+  /// Claude requests running now, by cache key. A song that starts while
+  /// its look-ahead design is still on the way waits for that request.
+  final Map<String, Future<BuskDesign>> _inFlight = {};
+
+  /// Cache key of the last up-next song asked for, so each poll does not
+  /// ask again.
+  String? _lookedAhead;
+  NowPlaying? _lookAheadSeen;
   Timer? _ticker;
   final _clock = Stopwatch()..start();
   double _freeBeats = 0;
@@ -116,6 +126,9 @@ class AiBuskController extends ChangeNotifier {
     rig.setLiveDriver('AI Busk', {
       for (final g in busRig!.groups) ...g.fixtureIds,
     });
+    _lookedAhead = null;
+    _lookAheadSeen = null;
+    _lookAhead();
     notifyListeners();
   }
 
@@ -265,15 +278,38 @@ class AiBuskController extends ChangeNotifier {
     if (!running) return;
     final d = await _designFor(song);
     _apply(d, song);
-    if (settings.lookAhead && song.upNext.isNotEmpty) {
-      final next = song.upNext.first;
-      unawaited(
-        _askClaude(
-          NowPlaying(title: next.title, artist: next.artist, source: 'queue'),
-          apply: false,
+    _lookAhead();
+  }
+
+  /// Designs the next song in the queue ahead of time. Runs on every
+  /// now-playing update, not only on track changes, because the queue
+  /// often changes mid-song and Spotify's queue can arrive a poll after
+  /// Windows reports the new song.
+  void _lookAhead() {
+    final song = music.nowPlaying;
+    // Music notifies on every audio read; only a new song poll matters.
+    if (identical(song, _lookAheadSeen)) return;
+    _lookAheadSeen = song;
+    final r = busRig;
+    if (!running || r == null || song == null || !settings.lookAhead) return;
+    if (song.upNext.isEmpty) return;
+    final next = song.upNext.first;
+    if (next.key == song.key) return; // Spotify not caught up yet.
+    final ck = _cacheKey(next.key);
+    if (ck == _lookedAhead) return;
+    _lookedAhead = ck;
+    unawaited(
+      _askClaude(
+        NowPlaying(
+          title: next.title,
+          artist: next.artist,
+          // Usually the same playlist; helps Claude place the song.
+          playlist: song.playlist,
+          source: 'queue',
         ),
-      );
-    }
+        apply: false,
+      ),
+    );
   }
 
   void _apply(BuskDesign d, NowPlaying? song) {
@@ -309,8 +345,6 @@ class AiBuskController extends ChangeNotifier {
     }
     final ck = _cacheKey(song.key);
     if (!force && cache.get(ck, r) != null) return;
-    if (_inFlight.contains(ck)) return;
-    _inFlight.add(ck);
     if (apply) {
       designing = true;
       error = null;
@@ -318,18 +352,19 @@ class AiBuskController extends ChangeNotifier {
       notifyListeners();
     }
     try {
-      final d = await _makeDesigner(key, settings.claudeEffort).design(
-        BuskRequest(
-          track: song,
-          rig: r,
-          biases: biases,
-          music: music.listening ? music.state : null,
-          recent: List.of(_recent),
-          venue: rig.venueBrief(),
-        ),
-      );
-      cache.put(ck, d);
-      unawaited(_saveCache());
+      // Join a request already on the way for this song (usually its
+      // look-ahead), so the song does not sit on the fallback.
+      var pending = _inFlight[ck];
+      if (pending == null) {
+        pending = _request(ck, song, r, key, ahead: !apply);
+        _inFlight[ck] = pending;
+        unawaited(
+          pending
+              .then<void>((_) {}, onError: (_) {})
+              .whenComplete(() => _inFlight.remove(ck)),
+        );
+      }
+      final d = await pending;
       // Only switch if this song is still the one playing.
       if (apply && running && song.sameTrack(music.nowPlaying ?? song)) {
         _apply(d, song);
@@ -337,10 +372,33 @@ class AiBuskController extends ChangeNotifier {
     } on BuskDesignException catch (e) {
       if (apply) error = e.message;
     } finally {
-      _inFlight.remove(ck);
       if (apply) designing = false;
       notifyListeners();
     }
+  }
+
+  Future<BuskDesign> _request(
+    String ck,
+    NowPlaying song,
+    BuskRig r,
+    String key, {
+    required bool ahead,
+  }) async {
+    final d = await _makeDesigner(key, settings.claudeEffort).design(
+      BuskRequest(
+        track: song,
+        rig: r,
+        biases: biases,
+        // The live BPM and energy belong to the song playing now, so a
+        // look-ahead design goes without them.
+        music: !ahead && music.listening ? music.state : null,
+        recent: List.of(_recent),
+        venue: rig.venueBrief(),
+      ),
+    );
+    cache.put(ck, d);
+    unawaited(_saveCache());
+    return d;
   }
 
   Future<void> _loadCache() async {
@@ -372,6 +430,7 @@ class AiBuskController extends ChangeNotifier {
   @override
   void dispose() {
     _ticker?.cancel();
+    music.removeListener(_lookAhead);
     _trackSub.cancel();
     _beatSub.cancel();
     super.dispose();
