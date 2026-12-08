@@ -427,6 +427,74 @@ void main() {
     music.dispose();
   });
 
+  test(
+    'AI Busk plays Claude\'s whole-song timeline from the song position',
+    () async {
+      final fake = FakeConnection();
+      final rig = RigController(fake);
+      final settings = AppSettings()..claudeApiKey = 'k';
+      final music = MusicController(
+        settings: settings,
+        audio: FakeAudio(),
+        system: NoSong(),
+      );
+      final reply = jsonDecode(designReply()) as Map;
+      final design =
+          jsonDecode((reply['content'] as List).first['text'] as String) as Map;
+      design['timeline'] = [
+        {'section': 0, 'bars': 8, 'label': 'intro'},
+        {'section': 0, 'bars': 16, 'label': 'verse 1'},
+        {'section': 0, 'bars': 8, 'label': 'chorus 1'},
+      ];
+      (reply['content'] as List).first['text'] = jsonEncode(design);
+      final busk = AiBuskController(
+        rig: rig,
+        music: music,
+        settings: settings,
+        designer: (key, effort) => BuskDesigner(
+          apiKey: key,
+          effort: effort,
+          transport: (
+            method,
+            url, {
+            headers = const {},
+            body,
+            timeout = const Duration(seconds: 30),
+          }) async => HttpResult(200, jsonEncode(reply)),
+        ),
+      );
+      // 123 BPM (the design's): a bar is about 1.95 s; 20 s in is bar 10.
+      music.setNowPlaying(
+        const NowPlaying(
+          title: 'Song',
+          artist: 'Artist',
+          position: Duration(seconds: 20),
+          duration: Duration(seconds: 65),
+        ),
+      );
+      await busk.start();
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(busk.error, isNull);
+      expect(busk.design!.source, "claude");
+      expect(busk.design!.timeline, hasLength(3));
+      expect(busk.player!.part!.label, 'verse 1');
+      // Later in the song: the song clock moves the timeline on.
+      music.setNowPlaying(
+        const NowPlaying(
+          title: 'Song',
+          artist: 'Artist',
+          position: Duration(seconds: 50),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(busk.player!.part!.label, 'chorus 1');
+      busk.stop();
+      busk.dispose();
+      music.dispose();
+      rig.dispose();
+    },
+  );
+
   test('without a key AI Busk still runs on the built-in looks', () async {
     final fake = FakeConnection();
     final rig = RigController(fake);

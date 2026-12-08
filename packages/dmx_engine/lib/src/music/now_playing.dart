@@ -109,9 +109,12 @@ class NowPlaying {
 }
 
 class TrackRef {
-  const TrackRef(this.title, this.artist);
+  const TrackRef(this.title, this.artist, {this.duration});
   final String title;
   final String artist;
+
+  /// Song length, when the source gives it (Spotify does).
+  final Duration? duration;
 
   String get key => NowPlaying.trackKey(artist, title);
 

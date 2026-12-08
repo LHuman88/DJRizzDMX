@@ -297,6 +297,9 @@ class SpotifyClient {
           for (final a in (item['artists'] as List? ?? const []))
             if (a is Map) a['name'] as String? ?? '',
         ].where((s) => s.isNotEmpty).join(', '),
+        duration: item['duration_ms'] is num
+            ? Duration(milliseconds: (item['duration_ms'] as num).toInt())
+            : null,
       );
 
   Future<String?> _contextName(Map context, Map item) async {
