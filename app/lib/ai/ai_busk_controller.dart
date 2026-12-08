@@ -345,8 +345,10 @@ class AiBuskController extends ChangeNotifier {
 
   /// True when [d] was made from everything now known about the song. A
   /// design made before its lyrics were found, or before it was learned,
-  /// still plays (it beats the fallback) while a better one is made.
+  /// still plays (it beats the fallback) while a better one is made. So
+  /// does one saved before designs planned the whole song (no timeline).
   bool _isFresh(String trackKey, BuskDesign d) {
+    if (d.timeline.isEmpty) return false;
     final m = songs?.mapFor(trackKey);
     return m == null || d.basis == m.basis || m.basis == 'none';
   }
@@ -437,9 +439,14 @@ class AiBuskController extends ChangeNotifier {
     final ready = j != null || cache.contains(ck);
     final basis = (j?['basis'] as String?) ?? 'none';
     final m = songs?.mapFor(trackKey);
+    // Saved before designs planned the whole song: due for a redesign.
+    final timeline = j == null || (j['timeline'] as List?)?.isNotEmpty == true;
     return (
       ready: ready,
-      fresh: ready && (m == null || m.basis == 'none' || basis == m.basis),
+      fresh:
+          ready &&
+          timeline &&
+          (m == null || m.basis == 'none' || basis == m.basis),
       designing: _inFlight.containsKey(ck),
       basis: basis,
     );

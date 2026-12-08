@@ -42,8 +42,28 @@ class _BuskTimelineViewState extends State<BuskTimelineView> {
   Widget build(BuildContext context) {
     final d = widget.busk.design;
     final p = widget.busk.player;
-    if (d == null || p == null || d.timeline.isEmpty || p.cueIndex < 0) {
-      return const SizedBox.shrink();
+    if (d == null || p == null) return const SizedBox.shrink();
+    if (d.timeline.isEmpty || p.cueIndex < 0) {
+      // Say why the bars aren't shown, rather than leaving a gap.
+      final why = switch (d.source) {
+        'fallback' when widget.busk.designing =>
+          'Song timeline: Claude is planning this song…',
+        'fallback' => 'Song timeline: none for the built-in looks',
+        _ when widget.busk.designing =>
+          'Song timeline: this saved design is from before song timelines; '
+              'Claude is planning it again…',
+        _ =>
+          'Song timeline: this design has none. Press "Redesign this song" '
+              'to plan the whole song.',
+      };
+      return Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: Text(
+          why,
+          key: const Key('busk-timeline-none'),
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      );
     }
     final plan = TimelinePlan.of(d, p);
     final theme = Theme.of(context);
