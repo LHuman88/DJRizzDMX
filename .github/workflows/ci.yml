@@ -100,7 +100,10 @@ jobs:
           This release is replaced automatically every time a change lands on main."
 
   apple:
-    name: macOS build (unsigned)
+    # Paused while we focus on Windows (iPad and macOS). To turn the macOS
+    # build back on, delete the `if: false` line below.
+    name: macOS build (unsigned, paused)
+    if: false
     runs-on: macos-latest
     needs: test
     steps:
