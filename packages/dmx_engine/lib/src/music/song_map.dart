@@ -74,8 +74,14 @@ enum LyricsStatus {
 
 /// One play's estimate of the beat grid.
 class TempoVote {
-  const TempoVote(this.bpm, this.firstDownbeat, this.beats);
+  const TempoVote(this.bpm, this.firstDownbeat, this.beats, {this.method = 1});
   final double bpm;
+
+  /// How it was measured: 1 = downbeats placed by when the app saw them
+  /// (early versions); 2 = a fit through every beat on the audio clock,
+  /// with the bar's first beat found from where the song's energy changes.
+  /// Votes of the newest method win.
+  final int method;
 
   /// Seconds into the song of the first downbeat (0 to one bar).
   final double firstDownbeat;
@@ -84,15 +90,17 @@ class TempoVote {
   final int beats;
 
   Map<String, dynamic> toJson() => {
-        'bpm': _r(bpm, 2),
+        'bpm': _r(bpm, 3),
         'firstDownbeat': _r(firstDownbeat, 3),
-        'beats': beats
+        'beats': beats,
+        'method': method,
       };
 
   factory TempoVote.fromJson(Map j) => TempoVote(
         (j['bpm'] as num?)?.toDouble() ?? 0,
         (j['firstDownbeat'] as num?)?.toDouble() ?? 0,
         (j['beats'] as num?)?.toInt() ?? 0,
+        method: (j['method'] as num?)?.toInt() ?? 1,
       );
 }
 
@@ -110,6 +118,7 @@ class SongMap {
     this.lyricsCheckedAt,
     List<SongPart>? lyricParts,
     List<double?>? energy,
+    this.energyStep = 1,
     List<TempoVote>? votes,
     this.plays = 0,
     this.learnedAt,
@@ -128,9 +137,16 @@ class SongMap {
   /// Sung sections, from synced lyrics.
   final List<SongPart> lyricParts;
 
-  /// 0–1 loudness and bass, one value per second of the song; null where
-  /// nothing was heard yet.
+  /// 0–1 loudness and bass, one value per [energyStep] seconds of the
+  /// song; null where nothing was heard yet.
   final List<double?> energy;
+
+  /// Seconds per [energy] value: 0.25 when learned by this version, 1 in
+  /// older files.
+  final double energyStep;
+
+  /// What [SongLearner] records now.
+  static const learnStep = 0.25;
 
   /// Beat-grid estimates, one per play that locked to the beat.
   final List<TempoVote> votes;
@@ -154,7 +170,7 @@ class SongMap {
   }
 
   int get _seconds => durationSeconds != null && durationSeconds! > 0
-      ? durationSeconds!.ceil()
+      ? (durationSeconds! / energyStep).ceil()
       : energy.length;
 
   bool get learned => coverage >= learnedCoverage;
@@ -162,9 +178,10 @@ class SongMap {
 
   /// The tempo vote with the median BPM, or null.
   TempoVote? get tempo {
+    final best = votes.fold(0, (m, v) => max(m, v.method));
     final v = [
       for (final t in votes)
-        if (t.bpm > 0 && t.beats >= 8) t,
+        if (t.bpm > 0 && t.beats >= 8 && t.method == best) t,
     ]..sort((a, b) => a.bpm.compareTo(b.bpm));
     if (v.isEmpty) return null;
     return v[v.length ~/ 2];
@@ -190,6 +207,7 @@ class SongMap {
   /// learned beat grid.
   List<SongPart> get energyParts => energySections(
         energy,
+        step: energyStep,
         bpm: bpm,
         firstDownbeat: firstDownbeat,
         durationSeconds: durationSeconds,
@@ -201,6 +219,7 @@ class SongMap {
     DateTime? lyricsCheckedAt,
     List<SongPart>? lyricParts,
     List<double?>? energy,
+    double? energyStep,
     List<TempoVote>? votes,
     int? plays,
     DateTime? learnedAt,
@@ -211,6 +230,7 @@ class SongMap {
         lyricsCheckedAt: lyricsCheckedAt ?? this.lyricsCheckedAt,
         lyricParts: lyricParts ?? this.lyricParts,
         energy: energy ?? this.energy,
+        energyStep: energyStep ?? this.energyStep,
         votes: votes ?? this.votes,
         plays: plays ?? this.plays,
         learnedAt: learnedAt ?? this.learnedAt,
@@ -233,6 +253,7 @@ class SongMap {
           'lyricParts': [for (final p in lyricParts) p.toJson()],
         if (energy.isNotEmpty)
           'energy': [for (final e in energy) e == null ? null : _r(e, 3)],
+        if (energyStep != 1) 'energyStep': energyStep,
         if (votes.isNotEmpty) 'tempoVotes': [for (final v in votes) v.toJson()],
         'plays': plays,
         if (learnedAt != null)
@@ -256,6 +277,7 @@ class SongMap {
         for (final e in (j['energy'] as List? ?? const []))
           (e as num?)?.toDouble(),
       ],
+      energyStep: (j['energyStep'] as num?)?.toDouble() ?? 1,
       votes: [
         for (final v in (j['tempoVotes'] as List? ?? const []))
           if (v is Map) TempoVote.fromJson(v),
@@ -474,11 +496,12 @@ String _norm(String s) => s
 /// from the part it is in. Levels are 1–5 within the song's own range.
 List<SongPart> energySections(
   List<double?> energy, {
+  double step = 1,
   double bpm = 0,
   double firstDownbeat = 0,
   double? durationSeconds,
 }) {
-  final dur = durationSeconds ?? energy.length.toDouble();
+  final dur = durationSeconds ?? energy.length * step;
   if (energy.isEmpty || dur <= 0) return const [];
   final spb = bpm > 0 ? 240 / bpm : 2.0;
   final phrase = spb * 4;
@@ -491,7 +514,9 @@ List<SongPart> energySections(
     final from = max(0.0, t), to = min(dur, t + phrase);
     if (to - from < 0.5) continue;
     var sum = 0.0, n = 0;
-    for (var s = from.floor(); s < to.ceil() && s < energy.length; s++) {
+    for (var s = (from / step).floor();
+        s < (to / step).ceil() && s < energy.length;
+        s++) {
       final e = energy[s];
       if (e != null) {
         sum += e;
@@ -569,26 +594,35 @@ List<SongPart> energySections(
   return parts;
 }
 
-/// Learns a song while it plays: loudness and bass per second of the
-/// song, and the beat grid from confident downbeats. Feed it from the
-/// audio reads with the song's position; [mergeInto] adds what it heard
-/// to the song's map (filling seconds not heard before).
+/// Learns a song while it plays: loudness and bass every quarter second
+/// of the song, and the beat grid. Feed it from the audio reads with the
+/// song's position, and every confident beat with its song time;
+/// [mergeInto] adds what it heard to the song's map.
+///
+/// The grid is a straight-line fit through every beat (one tempo for the
+/// whole song, precise to a few hundredths of a BPM, so it doesn't drift
+/// over four minutes). Which beat starts the bar comes from where the
+/// song's energy changes: parts begin on a bar's first beat, and that
+/// outweighs the tracker's bass guess, which slips on rhythms like
+/// reggaeton's.
 class SongLearner {
   SongLearner({this.durationSeconds});
 
+  static const step = SongMap.learnStep;
+
   final double? durationSeconds;
   final Map<int, ({double sum, int n})> _bins = {};
-  final List<({double t, double bpm})> _downbeats = [];
+  final List<({double t, double bpm, bool down})> _beats = [];
 
   /// Seconds of the song heard so far in this play.
-  int get secondsHeard => _bins.length;
+  double get secondsHeard => _bins.length * step;
 
   /// Fraction of the song heard in this play (0–1), or 0 without a
   /// duration.
   double get coverage {
     final d = durationSeconds;
     if (d == null || d <= 0) return 0;
-    return min(1, _bins.length / d.ceil());
+    return min(1, _bins.length / (d / step).ceil());
   }
 
   /// One audio read at [songSeconds] into the song.
@@ -596,70 +630,166 @@ class SongLearner {
     if (s.silent || songSeconds < 0) return;
     final d = durationSeconds;
     if (d != null && songSeconds > d + 1) return;
-    final i = songSeconds.floor();
+    final i = (songSeconds / step).floor();
     final feel = (s.level.clamp(0.0, 1.0) + s.low.clamp(0.0, 1.0)) / 2;
     final b = _bins[i];
     _bins[i] = (sum: (b?.sum ?? 0) + feel, n: (b?.n ?? 0) + 1);
   }
 
-  /// A beat heard at [songSeconds], with the tempo then. Only confident
-  /// downbeats count towards the grid.
+  /// A beat that fell at [songSeconds] into the song (place it by the
+  /// beat's own audio time, not when the app got it), with the tempo then.
+  /// Only beats while the tracker is locked count.
   void addBeat(double songSeconds, BeatEvent beat,
       {required bool locked, double bpm = 0}) {
-    if (!locked || !beat.isDownbeat) return;
+    if (!locked) return;
     final t = bpm > 0 ? bpm : beat.bpm;
     if (t <= 40 || t > 250) return;
-    _downbeats.add((t: songSeconds, bpm: t));
+    _beats.add((t: songSeconds, bpm: t, down: beat.isDownbeat));
   }
 
-  /// This play's beat grid, or null with too few confident downbeats.
-  TempoVote? get vote {
-    if (_downbeats.length < 8) return null;
-    final bpms = [for (final d in _downbeats) d.bpm]..sort();
-    final bpm = bpms[bpms.length ~/ 2];
-    final spb = 240 / bpm;
-    // Downbeats agreeing with that tempo, averaged on the circle of one
-    // bar so 0.01 s and 1.99 s count as close.
-    var x = 0.0, y = 0.0, n = 0;
-    for (final d in _downbeats) {
-      if ((d.bpm - bpm).abs() > bpm * 0.03) continue;
-      final a = 2 * pi * ((d.t % spb) / spb);
-      x += cos(a);
-      y += sin(a);
-      n++;
+  double? _meanEnergy(double from, double to) {
+    var sum = 0.0, n = 0;
+    for (var i = (from / step).floor(); i < (to / step).ceil(); i++) {
+      final b = _bins[i];
+      if (b != null) {
+        sum += b.sum / b.n;
+        n++;
+      }
     }
-    if (n < 8) return null;
-    var a = atan2(y, x);
-    if (a < 0) a += 2 * pi;
-    return TempoVote(bpm, a / (2 * pi) * spb, n);
+    return n == 0 ? null : sum / n;
   }
 
-  /// [map] with this play added: unheard seconds filled, heard ones
-  /// averaged with before, the beat grid vote added.
+  /// This play's beat grid, or null with too few confident beats.
+  TempoVote? get vote {
+    if (_beats.length < 16) return null;
+    final bpms = [for (final b in _beats) b.bpm]..sort();
+    final beats = List.of(_beats)..sort((a, b) => a.t.compareTo(b.t));
+    // Number the beats from gap to gap (robust to the tracker's tempo
+    // being a little off), then fit a straight line through them; again
+    // with the fitted tempo, which numbers long gaps right too.
+    var period = 60 / bpms[bpms.length ~/ 2];
+    var origin = beats.first.t;
+    var ns = <int>[];
+    var downs = <bool>[];
+    for (var pass = 0; pass < 3; pass++) {
+      final n = <int>[0];
+      for (var i = 1; i < beats.length; i++) {
+        n.add(n.last + ((beats[i].t - beats[i - 1].t) / period).round());
+      }
+      // Least squares, then again without beats far off the line.
+      ({double a, double b})? fit(bool Function(int i) use) {
+        var c = 0, sn = 0.0, st = 0.0;
+        for (var i = 0; i < n.length; i++) {
+          if (!use(i)) continue;
+          c++;
+          sn += n[i];
+          st += beats[i].t;
+        }
+        if (c < 16) return null;
+        final mn = sn / c, mt = st / c;
+        var sxy = 0.0, sxx = 0.0;
+        for (var i = 0; i < n.length; i++) {
+          if (!use(i)) continue;
+          sxy += (n[i] - mn) * (beats[i].t - mt);
+          sxx += (n[i] - mn) * (n[i] - mn);
+        }
+        if (sxx <= 0 || sxy <= 0) return null;
+        final b = sxy / sxx;
+        return (a: mt - b * mn, b: b);
+      }
+
+      final rough = fit((_) => true);
+      if (rough == null) return null;
+      bool near(int i) =>
+          (beats[i].t - (rough.a + n[i] * rough.b)).abs() < 0.2 * rough.b;
+      final good = fit(near) ?? rough;
+      period = good.b;
+      origin = good.a;
+      ns = [
+        for (var i = 0; i < n.length; i++)
+          if (near(i)) n[i],
+      ];
+      downs = [
+        for (var i = 0; i < n.length; i++)
+          if (near(i)) beats[i].down,
+      ];
+    }
+    if (ns.length < 16) return null;
+
+    // Which of the 4 beats starts the bar: the one where the energy of
+    // the half bar after differs most from the half bar before (squared,
+    // so the big changes between parts count most). The tracker's own
+    // downbeats only break ties: its guess from the bass slips on some
+    // rhythms.
+    final bar = 4 * period;
+    final half = 2 * period;
+    final change = List<double>.filled(4, 0);
+    final first = ns.reduce(min), last = ns.reduce(max);
+    for (var n = first; n <= last; n++) {
+      final t = origin + n * period;
+      final before = _meanEnergy(t - half, t);
+      final after = _meanEnergy(t, t + half);
+      if (before == null || after == null) continue;
+      final d = after - before;
+      change[n % 4] += d * d;
+    }
+    final said = List<double>.filled(4, 0);
+    for (var i = 0; i < ns.length; i++) {
+      if (downs[i]) said[ns[i] % 4]++;
+    }
+    final changeSum = change.reduce((a, b) => a + b);
+    final saidSum = said.reduce((a, b) => a + b);
+    var best = 0;
+    var bestScore = double.negativeInfinity;
+    for (var j = 0; j < 4; j++) {
+      final score = (changeSum > 0 ? change[j] / changeSum : 0) +
+          0.15 * (saidSum > 0 ? said[j] / saidSum : 0);
+      if (score > bestScore) {
+        bestScore = score;
+        best = j;
+      }
+    }
+    var firstDownbeat = (origin + best * period) % bar;
+    if (firstDownbeat < 0) firstDownbeat += bar;
+    return TempoVote(60 / period, firstDownbeat, ns.length, method: 2);
+  }
+
+  /// [map] with this play added: unheard moments filled, heard ones
+  /// averaged with before, the beat grid vote added. Listening saved by
+  /// an older version (placed on a less exact clock) is replaced, not
+  /// mixed in.
   SongMap mergeInto(SongMap map) {
-    final dur = map.durationSeconds ?? durationSeconds;
+    final base = map.energyStep != step && map.energy.isNotEmpty
+        ? map.copyWith(energy: const [], votes: const [], energyStep: step)
+        : map;
+    final dur = base.durationSeconds ?? durationSeconds;
     final maxBin = _bins.isEmpty ? -1 : _bins.keys.reduce(max);
     final len = max(
-      map.energy.length,
-      dur != null ? dur.ceil() : maxBin + 1,
+      base.energy.length,
+      dur != null ? (dur / step).ceil() : maxBin + 1,
     );
     final energy = List<double?>.generate(
       len,
-      (i) => i < map.energy.length ? map.energy[i] : null,
+      (i) => i < base.energy.length ? base.energy[i] : null,
     );
     for (final e in _bins.entries) {
-      if (e.key >= len) continue;
+      if (e.key < 0 || e.key >= len) continue;
       final v = e.value.sum / e.value.n;
       final old = energy[e.key];
       energy[e.key] = old == null ? v : (old + v) / 2;
     }
     final v = vote;
-    final votes = [...map.votes, if (v != null) v];
+    final votes = [
+      for (final o in base.votes)
+        if (o.method >= 2) o,
+      if (v != null) v,
+    ];
     // Keep the last few plays' votes.
     final kept = votes.length > 8 ? votes.sublist(votes.length - 8) : votes;
-    final out = map.copyWith(
+    final out = base.copyWith(
       durationSeconds: dur,
       energy: energy,
+      energyStep: step,
       votes: kept,
       plays: map.plays + (_bins.isEmpty ? 0 : 1),
     );

@@ -312,6 +312,9 @@ class SongLibrary extends ChangeNotifier {
     final at = m.songSeconds;
     if (!m.listening || at == null || !(np?.playing ?? false)) return;
     l.addAudio(at, m.state);
+    // How the tracker's audio clock maps onto the song, so each beat is
+    // placed where it fell in the music, not when the app heard of it.
+    _audioToSong = at - m.state.time;
     // The UI's progress moves once a second at most.
     final now = DateTime.now();
     if (now.difference(_lastNotify) > const Duration(seconds: 1) &&
@@ -322,12 +325,16 @@ class SongLibrary extends ChangeNotifier {
     }
   }
 
+  double? _audioToSong;
+
   void _onBeat(BeatEvent b) {
     final m = _music;
     final l = _learner;
-    final at = m?.songSeconds;
-    if (m == null || l == null || at == null) return;
-    l.addBeat(at, b, locked: m.isLocked, bpm: m.bpm);
+    final offset = _audioToSong;
+    if (m == null || l == null || offset == null || m.songSeconds == null) {
+      return;
+    }
+    l.addBeat(b.time + offset, b, locked: m.isLocked, bpm: m.bpm);
   }
 
   /// Saves what was heard of the song that just stopped being current.
@@ -341,10 +348,19 @@ class SongLibrary extends ChangeNotifier {
     final r = _songs[key];
     // A few seconds (skipping through) isn't worth a file.
     if (r == null || l.secondsHeard < 10) return;
-    final was = r.map.learned;
+    final was = r.map;
     r.map = l.mergeInto(r.map);
     await _save(r);
-    if (r.map.learned && !was) _learned.add(r);
+    // Newly learned, or its beat grid moved: design it again.
+    final grid = r.map.tempo;
+    final old = was.tempo;
+    final moved =
+        grid != null &&
+        (old == null ||
+            old.method != grid.method ||
+            (old.bpm - grid.bpm).abs() > 0.05 ||
+            (old.firstDownbeat - grid.firstDownbeat).abs() > 0.05);
+    if (r.map.learned && (!was.learned || moved)) _learned.add(r);
     notifyListeners();
   }
 

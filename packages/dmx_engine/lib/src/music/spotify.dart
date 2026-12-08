@@ -177,7 +177,10 @@ class SpotifyClient {
   /// What is playing on the user's account (any device), with the playlist
   /// name and the next tracks in the queue. Null when nothing is playing.
   Future<NowPlaying?> nowPlaying({int upNext = 3}) async {
+    // The position is the player's at about the middle of this request.
+    final asked = DateTime.now();
     final res = await _get('/me/player/currently-playing');
+    final positionAt = asked.add(DateTime.now().difference(asked) ~/ 2);
     if (res.status == 204 || res.body.isEmpty) return null;
     if (!res.ok) {
       throw SpotifyException(
@@ -240,6 +243,7 @@ class SpotifyClient {
           : Duration(milliseconds: (item['duration_ms'] as num).toInt()),
       upNext: next,
       spotifyUri: item['uri'] as String?,
+      positionAt: positionAt,
     );
   }
 

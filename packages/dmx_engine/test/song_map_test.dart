@@ -162,18 +162,22 @@ void main() {
       return l;
     }
 
-    // Intro quiet, verse mid, drop loud, breakdown quiet, drop loud, outro.
-    double shape(double t) => t < 30
-        ? 0.15
-        : t < 60
-            ? 0.45
-            : t < 90
-                ? 0.9
-                : t < 105
-                    ? 0.2
-                    : t < 135
-                        ? 0.9
-                        : 0.2;
+    // Intro quiet, verse mid, drop loud, breakdown quiet, drop loud,
+    // outro, changing on bar starts (128 BPM, first downbeat at 0.5 s).
+    double shape(double t) {
+      final bar = ((t - 0.5) / (240 / 128)).floor();
+      return bar < 16
+          ? 0.15
+          : bar < 32
+              ? 0.45
+              : bar < 48
+                  ? 0.9
+                  : bar < 56
+                      ? 0.2
+                      : bar < 72
+                          ? 0.9
+                          : 0.2;
+    }
 
     test('a full listen learns tempo, downbeat and energy parts', () {
       final l = listen(150, shape);
@@ -319,5 +323,133 @@ void main() {
     expect(p.barPosition, closeTo(8, 1e-9));
     p.syncSong(1.0 + 4);
     expect(p.barPosition, closeTo(2, 1e-9));
+  });
+
+  group('timing', () {
+    /// A song at [bpm] whose first downbeat is at [first] s, with parts
+    /// changing loudness every 8 bars. The tracker's beats wobble by up
+    /// to 20 ms and its tempo reading by ±1.5 BPM, and it marks the
+    /// downbeat on the bar's third beat (as it can with reggaeton).
+    SongLearner song(double bpm, double first, double secs) {
+      final l = SongLearner(durationSeconds: secs);
+      final beat = 60 / bpm;
+      final bar = 4 * beat;
+      double feel(double t) {
+        final b = ((t - first) / bar).floor();
+        return const [0.2, 0.5, 0.9, 0.35, 0.8][(b ~/ 8) % 5];
+      }
+
+      for (var t = 0.0; t < secs; t += 0.02) {
+        final f = feel(t);
+        l.addAudio(t, MusicState(level: f, low: f, silent: false, bpm: bpm));
+      }
+      var k = 0;
+      for (var t = first - beat * 3; t < secs; t += beat, k++) {
+        if (t < 0) continue;
+        final wobble = ((k * 7919) % 41 - 20) / 1000;
+        l.addBeat(
+          t + wobble,
+          BeatEvent(index: k, time: t, bpm: bpm, isDownbeat: k % 4 == 1),
+          locked: true,
+          bpm: bpm + ((k * 37) % 31 - 15) / 10,
+        );
+      }
+      return l;
+    }
+
+    for (final (bpm, first) in const [(89.0, 0.62), (130.0, 1.1)]) {
+      test('learns $bpm BPM exactly and finds the real bar start', () {
+        final v = song(bpm, first, 230).vote!;
+        expect(v.bpm, closeTo(bpm, 0.02));
+        final bar = 240 / bpm;
+        var off = (v.firstDownbeat - first) % bar;
+        if (off > bar / 2) off -= bar;
+        expect(off.abs(), lessThan(0.03));
+        expect(v.method, 2);
+      });
+    }
+
+    test('an older learned map is replaced by the next listen', () {
+      final old = SongMap(
+        durationSeconds: 230,
+        energy: List.filled(230, 0.5),
+        votes: const [TempoVote(178, 0.1, 100)],
+      );
+      expect(old.learned, isTrue);
+      expect(old.bpm, 178);
+      final now = song(89, 0.62, 230).mergeInto(old);
+      expect(now.energyStep, SongMap.learnStep);
+      expect(now.bpm, closeTo(89, 0.02));
+      expect(now.votes, hasLength(1));
+      expect(SongMap.fromJson(now.toJson()).energyStep, SongMap.learnStep);
+    });
+
+    BuskDesign design(double bpm, List<int> bars) {
+      final e = DmxEngine()..apply(demoRig);
+      final rig = BuskRig.byModel(e.state.patch);
+      final f = BuskDesign.fallback(const BuskBiases(),
+          groupIds: rig.groups.map((g) => g.id).toList());
+      return BuskDesign(
+        summary: '',
+        palette: f.palette,
+        sections: f.sections,
+        bpm: bpm,
+        timeline: [for (final b in bars) BuskPart(0, b)],
+      );
+    }
+
+    test('the timeline is fitted to the measured parts and downbeats', () {
+      // 89 BPM: a bar is 2.697 s. Sung parts start at 11.4 s (a pickup
+      // just before bar 4), 33.1 s and 54.9 s.
+      const bar = 240 / 89;
+      final m = SongMap(
+        durationSeconds: 120,
+        votes: const [TempoVote(89, 0.62, 300, method: 2)],
+        lyricParts: const [
+          SongPart(start: 0, end: 11.4, kind: 'intro'),
+          SongPart(start: 11.4, end: 33.1, kind: 'verse'),
+          SongPart(start: 33.1, end: 54.9, kind: 'chorus'),
+          SongPart(start: 54.9, end: 120, kind: 'verse'),
+        ],
+      );
+      // Claude thought 92 BPM and got the intro a bar short.
+      final t = fitTimeline(design(92, [3, 8, 8, 8, 8]), m)!;
+      expect(t.first, 0);
+      double onGrid(double s) => 0.62 + ((s - 0.62) / bar).round() * bar;
+      expect(t[1], closeTo(onGrid(11.4), 1e-9));
+      expect(t[2], closeTo(onGrid(33.1), 1e-9));
+      expect(t[3], closeTo(onGrid(54.9), 1e-9));
+      for (final s in t.skip(1)) {
+        expect(((s - 0.62) / bar - ((s - 0.62) / bar).round()).abs(),
+            lessThan(1e-9));
+      }
+      // Claude counting at half the measured tempo still lines up.
+      final half = fitTimeline(design(89, [3, 8, 8, 8]),
+          m.copyWith(votes: const [TempoVote(178, 0.62, 300, method: 2)]))!;
+      expect(half[1], closeTo(11.4, 1.6));
+      expect(half[2], closeTo(33.1, 1.6));
+      // Nothing measured: nothing to fit.
+      expect(fitTimeline(design(92, [8, 8]), SongMap()), isNull);
+    });
+
+    test(
+        'the player changes cue at the fitted times, and audio guesses '
+        "don't pull it", () {
+      final d = design(92, [3, 8, 8]);
+      final e = DmxEngine()..apply(demoRig);
+      final p = BuskPlayer(BuskRig.byModel(e.state.patch), d)
+        ..load(d,
+            songBpm: 89, songStart: 0.62, cueTimes: const [0, 11.4, 33.1]);
+      p.syncSong(11.3);
+      expect(p.cueIndex, 0);
+      p.syncSong(11.41);
+      expect(p.cueIndex, 1);
+      expect(p.barPosition, closeTo(3, 0.01));
+      // Halfway between the fitted starts is halfway through the cue.
+      p.syncSong((11.4 + 33.1) / 2);
+      expect(p.barPosition, closeTo(7, 1e-9));
+      p.syncSong(33.2);
+      expect(p.cueIndex, 2);
+    });
   });
 }

@@ -49,8 +49,24 @@ NowPlayingInfo Query() {
       session.GetPlaybackInfo().PlaybackStatus() ==
       GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
   auto timeline = session.GetTimelineProperties();
-  info.position_ms = Ms(timeline.Position());
-  info.duration_ms = Ms(timeline.EndTime());
+  // Players update the timeline only now and then (Spotify on play, pause
+  // and seek), so Position() alone can be seconds or minutes old. Carry it
+  // forward from when it was set, as Windows' own media flyout does.
+  auto position = timeline.Position();
+  const auto end = timeline.EndTime();
+  if (info.playing) {
+    const auto updated = timeline.LastUpdatedTime();
+    if (updated.time_since_epoch().count() > 0) {
+      const auto age = winrt::clock::now() - updated;
+      if (age > winrt::Windows::Foundation::TimeSpan::zero() &&
+          (end.count() <= 0 || age < end)) {
+        position += age;
+      }
+    }
+  }
+  if (end.count() > 0 && position > end) position = end;
+  info.position_ms = Ms(position);
+  info.duration_ms = Ms(end);
   info.found = !info.title.empty();
   return info;
 }

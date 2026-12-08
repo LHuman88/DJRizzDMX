@@ -147,6 +147,7 @@ class AiBuskController extends ChangeNotifier {
         durationSeconds: _durationOf(song),
         songBpm: _songMap(song)?.bpm ?? 0,
         songStart: _songMap(song)?.firstDownbeat ?? 0,
+        cueTimes: _fit(d, song),
       );
     design = d;
     designTrack = song;
@@ -260,11 +261,12 @@ class AiBuskController extends ChangeNotifier {
     }
     // The song's own clock drives the timeline when we know where we are.
     final track = designTrack;
-    if (p.syncSong(
-      track != null && track.sameTrack(music.nowPlaying)
-          ? music.songSeconds
-          : null,
-    )) {
+    final at = track != null && track.sameTrack(music.nowPlaying)
+        ? music.songSeconds
+        : null;
+    // The latency trim moves changes earlier, like the beat grid, so they
+    // land with the sound in the room rather than after it.
+    if (p.syncSong(at == null ? null : at + settings.latencyMs / 1000)) {
       notifyListeners();
     }
     rig.sendLive(
@@ -325,6 +327,13 @@ class AiBuskController extends ChangeNotifier {
   String _cacheKey(String trackKey, [BuskRig? r]) =>
       BuskDesignCache.keyFor(trackKey, biases, r ?? busRig!);
 
+  /// The design's cue start times fitted to the song's measured form, or
+  /// null (counted in bars) when nothing is measured.
+  List<double>? _fit(BuskDesign d, NowPlaying? song) {
+    final m = _songMap(song);
+    return m == null ? null : fitTimeline(d, m);
+  }
+
   SongMap? _songMap(NowPlaying? song) =>
       song == null ? null : songs?.mapFor(song.key);
 
@@ -375,6 +384,7 @@ class AiBuskController extends ChangeNotifier {
           spotifyUri: r.spotifyUri,
           source: 'library',
         ),
+        force: true,
       ),
     );
   }
@@ -530,6 +540,7 @@ class AiBuskController extends ChangeNotifier {
       durationSeconds: _durationOf(song),
       songBpm: _songMap(song)?.bpm ?? 0,
       songStart: _songMap(song)?.firstDownbeat ?? 0,
+      cueTimes: _fit(d, song),
     );
     if (d.summary.isNotEmpty && d.source != 'fallback') {
       _recent.add(d.summary);
