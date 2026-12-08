@@ -80,7 +80,7 @@ class NoSong implements SystemNowPlaying {
   Future<NowPlaying?> get() async => null;
 }
 
-String designReply() => jsonEncode({
+String designReply({bool timeline = true}) => jsonEncode({
   'stop_reason': 'end_turn',
   'content': [
     {
@@ -134,6 +134,10 @@ String designReply() => jsonEncode({
             ],
           },
         ],
+        if (timeline)
+          'timeline': [
+            {'section': 0, 'bars': 64, 'label': 'verse'},
+          ],
       }),
     },
   ],
@@ -494,6 +498,57 @@ void main() {
       rig.dispose();
     },
   );
+
+  test('a saved design from before song timelines is planned again', () async {
+    final fake = FakeConnection();
+    final rig = RigController(fake);
+    final settings = AppSettings()..claudeApiKey = 'k';
+    final music = MusicController(
+      settings: settings,
+      audio: FakeAudio(),
+      system: NoSong(),
+    );
+    var withTimeline = false;
+    var requests = 0;
+    final busk = AiBuskController(
+      rig: rig,
+      music: music,
+      settings: settings,
+      designer: (key, effort) => BuskDesigner(
+        apiKey: key,
+        effort: effort,
+        transport:
+            (
+              method,
+              url, {
+              headers = const {},
+              body,
+              timeout = const Duration(seconds: 30),
+            }) async {
+              requests++;
+              return HttpResult(200, designReply(timeline: withTimeline));
+            },
+      ),
+    );
+    music.setNowPlaying(const NowPlaying(title: 'Old', artist: 'Song'));
+    await busk.start();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(busk.design!.timeline, isEmpty);
+    busk.stop();
+
+    // Next time it plays: the old design plays at once, and Claude is
+    // asked for a whole-song plan.
+    withTimeline = true;
+    await busk.start();
+    expect(requests, 2);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(busk.design!.timeline, isNotEmpty);
+    expect(busk.player!.part, isNotNull);
+    busk.stop();
+    busk.dispose();
+    music.dispose();
+    rig.dispose();
+  });
 
   test('without a key AI Busk still runs on the built-in looks', () async {
     final fake = FakeConnection();

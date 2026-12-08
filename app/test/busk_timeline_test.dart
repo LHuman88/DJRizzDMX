@@ -165,6 +165,18 @@ void main() {
         await File(shot).writeAsBytes(png!.buffer.asUint8List());
       });
     }
+    // A design with no timeline says why instead of leaving a gap.
+    busk.design = BuskDesign(
+      summary: '',
+      palette: design.palette,
+      sections: sections,
+      source: 'cache',
+    );
+    busk.player = BuskPlayer(busRig, busk.design!)..load(busk.design!);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byKey(const Key('busk-timeline-none')), findsOneWidget);
+    expect(find.textContaining('Redesign this song'), findsOneWidget);
+
     busk.running = false;
     await tester.pumpWidget(const SizedBox());
     busk.dispose();
