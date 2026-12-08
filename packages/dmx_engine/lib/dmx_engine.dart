@@ -5,6 +5,7 @@ library;
 
 export 'src/ai/busk_ai.dart';
 export 'src/ai/busk_design.dart';
+export 'src/ai/busk_fit.dart';
 export 'src/ai/busk_player.dart';
 export 'src/ai/busk_rig.dart';
 export 'src/busk/busk.dart';

@@ -84,7 +84,7 @@ void main() {
     // Play it: half a second of audio at a time, with the player's
     // position as Spotify or Windows would report it.
     final samples = kicks(124, 40);
-    const step = 24000;
+    const step = 9600; // 0.2 s
     for (var i = 0; i < samples.length; i += step) {
       music.setNowPlaying(
         NowPlaying(
@@ -318,5 +318,32 @@ void main() {
     songs.dispose();
     music.dispose();
     rig.dispose();
+  });
+
+  test('the song clock uses when a position was true, and holds steady '
+      'between polls', () {
+    final music = MusicController(
+      settings: AppSettings(),
+      audio: FakeAudio(),
+      system: NoSong(),
+    );
+    NowPlaying at(double secs, DateTime when) => NowPlaying(
+      title: 'T',
+      artist: 'A',
+      duration: const Duration(minutes: 3),
+      position: Duration(milliseconds: (secs * 1000).round()),
+      positionAt: when,
+    );
+    final now = DateTime.now();
+    // Read 2 s ago (a slow request): 10 s then is 12 s now.
+    music.setNowPlaying(at(10, now.subtract(const Duration(seconds: 2))));
+    expect(music.songSeconds, closeTo(12, 0.05));
+    // A poll a tenth of a second off doesn't move the clock...
+    music.setNowPlaying(at(12.1, DateTime.now()));
+    expect(music.songSeconds, closeTo(12, 0.05));
+    // ...a seek does.
+    music.setNowPlaying(at(40, DateTime.now()));
+    expect(music.songSeconds, closeTo(40, 0.05));
+    music.dispose();
   });
 }

@@ -82,6 +82,15 @@ class BuskPlayer {
 
   late List<double> _cueStarts = const [];
 
+  /// Song seconds where each cue starts, when the timeline was fitted to
+  /// the song's measured form ([fitTimeline]); null to count bars at the
+  /// tempo instead.
+  List<double>? _cueTimes;
+
+  /// The fitted cue start times (for the UI), or null.
+  List<double>? get cueTimes =>
+      _cueTimes == null ? null : List.unmodifiable(_cueTimes!);
+
   // How the music feels (loudness and bass, 0–1) bar by bar, to hear the
   // song move from one part to the next.
   final List<double> _barFeel = [];
@@ -149,6 +158,7 @@ class BuskPlayer {
     double? durationSeconds,
     double songBpm = 0,
     double songStart = 0,
+    List<double>? cueTimes,
   }) {
     design = d;
     _held = null;
@@ -160,6 +170,7 @@ class BuskPlayer {
     _songHigh = double.negativeInfinity;
     _barOffset = 0;
     _songClock = false;
+    _cueTimes = null;
     final tl = d.timeline;
     var at = 0;
     _cueStarts = [
@@ -168,15 +179,16 @@ class BuskPlayer {
     if (tl.isNotEmpty) {
       final tempo = songBpm > 0 ? songBpm : (d.bpm > 0 ? d.bpm : bpm);
       _songStart = songStart;
+      _cueTimes = cueTimes != null && cueTimes.length == tl.length
+          ? List.of(cueTimes)
+          : null;
       final total = d.timelineBars;
       _secPerBar = tempo > 0
           ? 240 / tempo
           : (durationSeconds != null && durationSeconds > 0 && total > 0
               ? durationSeconds / total
               : 2);
-      _barPos = atSeconds != null && atSeconds > 0
-          ? (atSeconds - _songStart) / _secPerBar
-          : 0;
+      _barPos = atSeconds != null && atSeconds > 0 ? _barAt(atSeconds) : 0;
       _cue = -1;
       _updateCue();
     } else {
@@ -196,8 +208,25 @@ class BuskPlayer {
     }
     _songClock = true;
     if (!hasTimeline) return false;
-    _barPos = (seconds - _songStart) / _secPerBar + _barOffset;
+    // (The offset is the operator's Next, and with no fitted times, also
+    // changes heard in the audio.)
+    _barPos = _barAt(seconds) + _barOffset;
     return _updateCue();
+  }
+
+  /// The timeline bar at [seconds] into the song.
+  double _barAt(double seconds) {
+    final times = _cueTimes;
+    if (times == null) return (seconds - _songStart) / _secPerBar;
+    var k = 0;
+    while (k + 1 < times.length && times[k + 1] <= seconds) {
+      k++;
+    }
+    final bars = design.timeline[k].bars;
+    final len =
+        k + 1 < times.length ? times[k + 1] - times[k] : bars * _secPerBar;
+    final into = len > 0 ? (seconds - times[k]) / len * bars : 0.0;
+    return _cueStarts[k] + max(0.0, into);
   }
 
   /// Holds section [index] until [release] (operator override).
@@ -278,7 +307,9 @@ class BuskPlayer {
     if (hasTimeline) {
       if (!_songClock) _barPos += 0.25;
       if (_held != null) return false;
-      if (heard != 0) {
+      // A timeline fitted to the song's measured form already changes on
+      // its real part starts: don't let a guess from the audio pull it.
+      if (heard != 0 && !(_cueTimes != null && _songClock)) {
         // The new part started on this bar's downbeat, a beat ago.
         final at = _barPos - 0.25;
         // The nearest cue start where the energy moves the way we heard.

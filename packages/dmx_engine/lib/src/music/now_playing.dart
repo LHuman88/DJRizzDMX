@@ -12,6 +12,7 @@ class NowPlaying {
     this.duration,
     this.upNext = const [],
     this.spotifyUri,
+    this.positionAt,
   });
 
   final String title;
@@ -25,6 +26,10 @@ class NowPlaying {
   final String? playlist;
   final bool playing;
   final Duration? position;
+
+  /// When [position] was true (the player's own time stamp, or the middle
+  /// of the request that read it). Null means "when it was read".
+  final DateTime? positionAt;
   final Duration? duration;
 
   /// The next few tracks in the queue, when known (Spotify Web API).
@@ -47,6 +52,47 @@ class NowPlaying {
 
   bool sameTrack(NowPlaying? other) => other != null && other.key == key;
 
+  /// This, with [position] read at [at].
+  NowPlaying withPositionAt(DateTime at) => NowPlaying(
+        title: title,
+        artist: artist,
+        album: album,
+        source: source,
+        playlist: playlist,
+        playing: playing,
+        position: position,
+        duration: duration,
+        upNext: upNext,
+        spotifyUri: spotifyUri,
+        positionAt: at,
+      );
+
+  /// This, with [other]'s position (the same song from a better clock).
+  NowPlaying withPositionOf(NowPlaying other) => NowPlaying(
+        title: title,
+        artist: artist,
+        album: album,
+        source: source,
+        playlist: playlist,
+        playing: playing,
+        position: other.position,
+        duration: duration,
+        upNext: upNext,
+        spotifyUri: spotifyUri,
+        positionAt: other.positionAt,
+      );
+
+  /// Seconds into the song at [now], from [position] carried forward
+  /// while playing; null without a position.
+  double? secondsAt(DateTime now, {DateTime? readAt}) {
+    final p = position;
+    if (p == null) return null;
+    final at = positionAt ?? readAt;
+    final s = p.inMicroseconds / 1e6;
+    if (at == null || !playing) return s;
+    return s + now.difference(at).inMicroseconds / 1e6;
+  }
+
   /// Merges extra details from [other] (same track) into this one.
   NowPlaying mergedWith(NowPlaying other) => NowPlaying(
         title: title,
@@ -56,6 +102,7 @@ class NowPlaying {
         playlist: playlist ?? other.playlist,
         playing: playing,
         position: position ?? other.position,
+        positionAt: position != null ? positionAt : other.positionAt,
         duration: duration ?? other.duration,
         upNext: upNext.isNotEmpty ? upNext : other.upNext,
         spotifyUri: spotifyUri ?? other.spotifyUri,

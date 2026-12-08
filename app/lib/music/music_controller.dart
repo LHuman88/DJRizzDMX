@@ -24,7 +24,14 @@ class PlatformNowPlaying implements SystemNowPlaying {
   Future<NowPlaying?> get() async {
     if (!Platform.isWindows) return null;
     try {
-      return NowPlaying.fromPlatform(await _channel.invokeMethod<Map>('get'));
+      final asked = DateTime.now();
+      final np = NowPlaying.fromPlatform(
+        await _channel.invokeMethod<Map>('get'),
+      );
+      // The runner carries the position forward to when it answered.
+      return np?.withPositionAt(
+        asked.add(DateTime.now().difference(asked) ~/ 2),
+      );
     } on MissingPluginException {
       return null;
     } on PlatformException {
@@ -86,12 +93,37 @@ class MusicController extends ChangeNotifier {
   double? get songSeconds {
     final np = nowPlaying;
     final at = nowPlayingAt;
-    final pos = np?.position;
-    if (np == null || at == null || pos == null) return null;
-    final since = DateTime.now().difference(at);
-    if (since > const Duration(seconds: 15)) return null;
-    final s = pos.inMicroseconds / 1e6;
-    return np.playing ? s + since.inMicroseconds / 1e6 : s;
+    if (np == null || at == null) return null;
+    if (DateTime.now().difference(at) > const Duration(seconds: 15)) {
+      return null;
+    }
+    final anchor = _clock;
+    if (anchor != null && np.playing) {
+      return anchor.seconds +
+          DateTime.now().difference(anchor.at).inMicroseconds / 1e6;
+    }
+    return np.secondsAt(DateTime.now(), readAt: at);
+  }
+
+  /// The song clock: a song position and when it was true. Kept steady
+  /// between polls (each poll's reading jitters by a tenth of a second or
+  /// so); moved only when a poll disagrees by more than [_clockSlack].
+  ({double seconds, DateTime at})? _clock;
+  static const _clockSlack = 0.15;
+
+  void _setClock(NowPlaying? song, DateTime readAt, {required bool newSong}) {
+    final now = DateTime.now();
+    final s = song?.secondsAt(now, readAt: readAt);
+    if (song == null || s == null || !song.playing) {
+      _clock = null;
+      return;
+    }
+    final c = _clock;
+    if (!newSong && c != null) {
+      final ours = c.seconds + now.difference(c.at).inMicroseconds / 1e6;
+      if ((ours - s).abs() <= _clockSlack) return;
+    }
+    _clock = (seconds: s, at: now);
   }
 
   /// True when the audio tempo is confident: effects can follow it.
@@ -276,9 +308,23 @@ class MusicController extends ChangeNotifier {
       // sign-in and with any player. Use both when they agree.
       NowPlaying? song;
       if (fromSpotify != null && fromSystem != null) {
-        song = _sameSong(fromSpotify, fromSystem)
-            ? fromSpotify
-            : (fromSystem.playing ? fromSystem : fromSpotify);
+        if (_sameSong(fromSpotify, fromSystem)) {
+          // Spotify knows more; Windows' clock is local and exact (no
+          // network in between). Use it unless the two disagree, which
+          // means Windows' timeline wasn't kept up to date.
+          final now = DateTime.now();
+          final a = fromSpotify.secondsAt(now);
+          final b = fromSystem.secondsAt(now);
+          song =
+              a != null &&
+                  b != null &&
+                  fromSystem.playing == fromSpotify.playing &&
+                  (a - b).abs() < 3
+              ? fromSpotify.withPositionOf(fromSystem)
+              : fromSpotify;
+        } else {
+          song = fromSystem.playing ? fromSystem : fromSpotify;
+        }
       } else {
         song = fromSpotify ?? fromSystem;
       }
@@ -315,8 +361,14 @@ class MusicController extends ChangeNotifier {
   /// Sets the current song (also used by tests and manual entry).
   void setNowPlaying(NowPlaying? song) {
     final changed = song != null && !song.sameTrack(nowPlaying);
+    final readAt = DateTime.now();
+    _setClock(
+      song,
+      readAt,
+      newSong: changed || song?.playing != nowPlaying?.playing,
+    );
     nowPlaying = song;
-    nowPlayingAt = DateTime.now();
+    nowPlayingAt = readAt;
     if (changed) _trackChanged.add(song);
     notifyListeners();
   }
