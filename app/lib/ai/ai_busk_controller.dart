@@ -65,6 +65,7 @@ class AiBuskController extends ChangeNotifier {
 
   /// Summaries of recent designs, so Claude varies back-to-back songs.
   final List<String> _recent = [];
+
   /// Claude requests running now, by cache key. A song that starts while
   /// its look-ahead design is still on the way waits for that request.
   final Map<String, Future<BuskDesign>> _inFlight = {};
@@ -77,6 +78,11 @@ class AiBuskController extends ChangeNotifier {
   final _clock = Stopwatch()..start();
   double _freeBeats = 0;
   Duration _lastTick = Duration.zero;
+
+  /// When the last live beat arrived. With none for a while (no audio, or
+  /// a quiet passage), sections step on the free-running beat clock.
+  Duration? _lastBeatAt;
+  int? _lastFreeBeat;
 
   BuskBiases get biases => settings.biases;
   bool get hasKey => settings.effectiveClaudeKey.isNotEmpty;
@@ -209,6 +215,21 @@ class AiBuskController extends ChangeNotifier {
       _freeBeats += dt * bpm / 60;
       beats = _freeBeats;
     }
+    final last = _lastBeatAt;
+    if (last == null || now - last > const Duration(seconds: 2)) {
+      final b = beats.floor();
+      final from = _lastFreeBeat;
+      _lastFreeBeat = b;
+      var changed = false;
+      if (from != null && b > from && b - from <= 8) {
+        for (var i = from + 1; i <= b; i++) {
+          changed = p.onFreeBeat(i) || changed;
+        }
+      }
+      if (changed) notifyListeners();
+    } else {
+      _lastFreeBeat = null;
+    }
     rig.sendLive(
       p.render(
         beats: beats,
@@ -222,6 +243,7 @@ class AiBuskController extends ChangeNotifier {
   void _onBeat(BeatEvent b) {
     final p = player;
     if (!running || p == null) return;
+    if (!music.state.silent) _lastBeatAt = _clock.elapsed;
     if (p.onBeat(b, music.state)) notifyListeners();
   }
 
