@@ -260,7 +260,13 @@ class MusicController extends ChangeNotifier {
       _makeSpotify();
     }
     _pollSong();
-    _songTimer = Timer.periodic(const Duration(seconds: 4), (_) => _pollSong());
+    // Every 4 s, and every second near a song's end, so the next song
+    // (which starts early with a crossfade) is caught within a second.
+    var tick = 0;
+    _songTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      tick++;
+      if (tick % 4 == 0 || nearSongEnd) _pollSong();
+    });
   }
 
   void _makeSpotify() {
@@ -359,8 +365,55 @@ class MusicController extends ChangeNotifier {
   }
 
   /// Sets the current song (also used by tests and manual entry).
+  /// The crossfade between songs in seconds: the setting, or as detected.
+  double get crossfade => settings.crossfadeSeconds >= 0
+      ? settings.crossfadeSeconds
+      : settings.detectedCrossfade;
+
+  /// True in the last seconds of a song, when the next one may start.
+  bool get nearSongEnd {
+    final s = songSeconds;
+    final d = nowPlaying?.duration;
+    if (s == null || d == null) return false;
+    return s > d.inMilliseconds / 1000 - crossfade - 6;
+  }
+
+  /// The last change from one song to the next: the song that ended, and
+  /// how far into it the next one began (its crossfade start, or where it
+  /// was when the change was seen). Null before the first change, or
+  /// when it can't be told.
+  ({String fromKey, double cutAt})? lastChange;
+
+  /// Crossfades seen at the last few song changes, for detection.
+  final List<double> _fades = [];
+
+  /// A song change: when did [next] begin, on [prev]'s clock? With a
+  /// crossfade, [prev] still had that many seconds to go.
+  void _noteChange(NowPlaying? prev, double? prevNow, NowPlaying next) {
+    lastChange = null;
+    if (prev == null || prevNow == null) return;
+    final nextNow = next.secondsAt(DateTime.now());
+    if (nextNow == null || nextNow < 0 || nextNow > 30) return;
+    final cutAt = prevNow - nextNow;
+    lastChange = (fromKey: prev.key, cutAt: cutAt);
+    final d = prev.duration;
+    if (d == null) return;
+    final fade = d.inMilliseconds / 1000 - cutAt;
+    // Only a song that ran to its end tells the crossfade (not a skip).
+    if (fade < -1.5 || fade > 13) return;
+    _fades.add(fade.clamp(0, 12).toDouble());
+    if (_fades.length > 5) _fades.removeAt(0);
+    final sorted = List.of(_fades)..sort();
+    final median = sorted[sorted.length ~/ 2];
+    final rounded = (median * 2).round() / 2;
+    if ((rounded - settings.detectedCrossfade).abs() >= 0.5) {
+      unawaited(settings.update((s) => s.detectedCrossfade = rounded));
+    }
+  }
+
   void setNowPlaying(NowPlaying? song) {
     final changed = song != null && !song.sameTrack(nowPlaying);
+    if (changed) _noteChange(nowPlaying, songSeconds, song);
     final readAt = DateTime.now();
     _setClock(
       song,

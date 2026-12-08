@@ -69,6 +69,7 @@ class SongPrepCard extends StatelessWidget {
               value: settings.learnSongs,
               onChanged: (v) => settings.update((s) => s.learnSongs = v),
             ),
+            _CrossfadeRow(settings: settings, fade: prep.music.crossfade),
             _LearningNow(
               learning: learning,
               coverage: songs.learningCoverage,
@@ -410,5 +411,73 @@ class _SongRow extends StatelessWidget {
       ),
     );
     if (ok == true) await prep.reset(track.key);
+  }
+}
+
+/// The player's crossfade: detected, or set by hand; and the advice to
+/// learn with it off.
+class _CrossfadeRow extends StatelessWidget {
+  const _CrossfadeRow({required this.settings, required this.fade});
+
+  final AppSettings settings;
+
+  /// The crossfade in use (setting or detected), seconds.
+  final double fade;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    String secs(double v) =>
+        '${v == v.roundToDouble() ? v.round() : v.toStringAsFixed(1)} s';
+    final detected = settings.detectedCrossfade;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            const Expanded(child: Text('Spotify crossfade')),
+            DropdownButton<double>(
+              key: const Key('crossfade'),
+              value: settings.crossfadeSeconds,
+              items: [
+                DropdownMenuItem(
+                  value: -1,
+                  child: Text(
+                    detected > 0
+                        ? 'Detect (${secs(detected)} now)'
+                        : 'Detect (none seen)',
+                  ),
+                ),
+                const DropdownMenuItem(value: 0, child: Text('Off')),
+                for (final v in const [2.0, 3, 4, 5, 6, 8, 10, 12])
+                  DropdownMenuItem(
+                    value: v.toDouble(),
+                    child: Text(secs(v.toDouble())),
+                  ),
+              ],
+              onChanged: (v) {
+                if (v != null) settings.update((s) => s.crossfadeSeconds = v);
+              },
+            ),
+          ],
+        ),
+        if (fade > 0)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              'Crossfade is on (${secs(fade)}): live, the lights move to '
+              'the next song as the crossfade starts. For learning, the '
+              'first ${secs(fade + 0.5)} of each song is skipped, because '
+              'it plays over the song before. To learn intros fully, turn '
+              'Crossfade off in Spotify (Settings > Playback) for a '
+              'learning run, then back on for the show.',
+              key: const Key('crossfade-hint'),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.tertiary,
+              ),
+            ),
+          ),
+      ],
+    );
   }
 }
