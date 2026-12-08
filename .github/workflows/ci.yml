@@ -5,6 +5,12 @@ on:
     branches: [main]
   pull_request:
 
+# A new push to a PR branch cancels that branch's older run, so you only wait
+# for the latest commit. Runs on main are never cancelled.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   FLUTTER_VERSION: 3.50.1
 
@@ -34,9 +40,10 @@ jobs:
           flutter test
 
   windows:
+    # Runs alongside the tests instead of after them, so the exe is ready
+    # about two minutes sooner. Publishing still waits for the tests.
     name: Windows build
     runs-on: windows-latest
-    needs: test
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -58,7 +65,7 @@ jobs:
     name: Publish Windows download
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    needs: windows
+    needs: [test, windows]
     permissions:
       contents: write
     concurrency:
@@ -93,7 +100,10 @@ jobs:
           This release is replaced automatically every time a change lands on main."
 
   apple:
-    name: macOS build (unsigned)
+    # Paused while we focus on Windows (iPad and macOS). To turn the macOS
+    # build back on, delete the `if: false` line below.
+    name: macOS build (unsigned, paused)
+    if: false
     runs-on: macos-latest
     needs: test
     steps:
