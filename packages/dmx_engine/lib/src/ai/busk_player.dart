@@ -55,11 +55,38 @@ class BuskPlayer {
 
   int _section = 0;
   int? _held;
-  int _sectionStartBeat = 0;
   int _lastSwitchBeat = -1 << 30;
 
-  /// Where we are in the design's song form, or -1.
-  int _part = -1;
+  // ---- Timeline (a design that plans the whole song) ----
+
+  /// Index of the cue playing, or -1 without a timeline.
+  int _cue = -1;
+
+  /// Where we are in the timeline, in bars from its start.
+  double _barPos = 0;
+
+  /// Correction in bars from changes heard in the audio, so the timeline
+  /// lines up with the song even when Claude's lengths are a little off.
+  double _barOffset = 0;
+
+  /// Seconds per bar for the song clock.
+  double _secPerBar = 2;
+
+  /// True while the app is feeding the song's position ([syncSong]); the
+  /// beats then don't move the timeline themselves.
+  bool _songClock = false;
+
+  late List<double> _cueStarts = const [];
+
+  /// True while beats come with audio, so changes can be heard.
+  bool _listening = false;
+
+  /// A cue whose start was heard in the audio: it may begin at once.
+  int _heardCue = -1;
+
+  /// How long (bars) a cue that changes the energy waits for its change to
+  /// be heard before the clock moves on anyway.
+  static const waitBars = 4.0;
 
   // How the music feels (loudness and bass, 0–1) bar by bar, to hear the
   // song move from one part to the next.
@@ -72,14 +99,25 @@ class BuskPlayer {
   int get sectionIndex => _held ?? _section;
   BuskSection get section => design.sections[sectionIndex];
   bool get held => _held != null;
+  bool get hasTimeline => design.timeline.isNotEmpty;
 
-  /// The part of the song's form playing now, or null without a form.
-  BuskPart? get part => _part >= 0 && _part < design.structure.length
-      ? design.structure[_part]
+  /// The timeline cue playing now, or null without a timeline.
+  BuskPart? get part =>
+      _cue >= 0 && _cue < design.timeline.length ? design.timeline[_cue] : null;
+
+  /// The cue after this one, or null.
+  BuskPart? get nextPart => _cue >= 0 && _cue + 1 < design.timeline.length
+      ? design.timeline[_cue + 1]
       : null;
 
-  /// Phrase length in beats used for timed changes when there is no song
-  /// form to follow.
+  /// Bars into the timeline (for the UI).
+  double get barPosition => _barPos;
+
+  /// The bar the current cue starts on (for the UI).
+  int get partStartBar => _cue >= 0 ? _cueStarts[_cue].round() : 0;
+
+  /// Phrase length in beats used for timed changes when there is no
+  /// timeline to follow.
   int get phraseBeats => changeRate >= 0.75
       ? 32
       : changeRate >= 0.4
@@ -90,15 +128,20 @@ class BuskPlayer {
   /// song moving to a new part; twice this counts on any bar.
   static const changeThreshold = 0.12;
 
-  /// Loads a new design. With a song form it starts at the part playing
-  /// [atSeconds] into the song (the start if unknown); without one, at the
-  /// section nearest [energyLevel].
+  /// How far (bars) a change heard in the audio may pull the timeline.
+  static const snapBars = 6.0;
+
+  /// Loads a new design. With a timeline it starts at [atSeconds] into the
+  /// song (the start if unknown); without one, at the section nearest
+  /// [energyLevel]. [bpm] is the live tempo if known (else the design's);
+  /// [durationSeconds] fits the timeline to the song when there's no tempo.
   void load(
     BuskDesign d, {
     int energyLevel = 3,
     int beat = 0,
     double? atSeconds,
     double bpm = 0,
+    double? durationSeconds,
   }) {
     design = d;
     _held = null;
@@ -108,49 +151,74 @@ class BuskPlayer {
     _barBeats = 0;
     _songLow = double.infinity;
     _songHigh = double.negativeInfinity;
-    final st = d.structure;
-    if (st.isNotEmpty) {
-      _part = 0;
-      final tempo = bpm > 0 ? bpm : (d.bpm > 0 ? d.bpm : 0);
-      if (atSeconds != null && atSeconds > 0 && tempo > 0) {
-        var t = 0.0;
-        for (var j = 0; j < st.length; j++) {
-          t += (st[j].bars > 0 ? st[j].bars : 16) * 4 * 60 / tempo;
-          _part = j;
-          if (atSeconds < t) break;
-        }
-      }
-      _section = st[_part].section;
+    _barOffset = 0;
+    _songClock = false;
+    _listening = false;
+    _heardCue = -1;
+    final tl = d.timeline;
+    var at = 0;
+    _cueStarts = [
+      for (final p in tl) (at += p.bars) - p.bars.toDouble(),
+    ];
+    if (tl.isNotEmpty) {
+      final tempo = d.bpm > 0 ? d.bpm : bpm;
+      final total = d.timelineBars;
+      _secPerBar = tempo > 0
+          ? 240 / tempo
+          : (durationSeconds != null && durationSeconds > 0 && total > 0
+              ? durationSeconds / total
+              : 2);
+      _barPos = atSeconds != null && atSeconds > 0 ? atSeconds / _secPerBar : 0;
+      _cue = -1;
+      _updateCue();
     } else {
-      _part = -1;
+      _cue = -1;
       _section = d.sections.indexOf(d.sectionFor(energyLevel));
     }
-    _sectionStartBeat = beat;
     _lastSwitchBeat = beat;
+  }
+
+  /// The song's position now, from Spotify or Windows (null when unknown
+  /// or stale: the beats then carry the timeline). Returns true if the cue
+  /// changed.
+  bool syncSong(double? seconds) {
+    if (seconds == null) {
+      _songClock = false;
+      return false;
+    }
+    _songClock = true;
+    if (!hasTimeline) return false;
+    _barPos = seconds / _secPerBar + _barOffset;
+    return _updateCue();
   }
 
   /// Holds section [index] until [release] (operator override).
   void hold(int index, {int beat = 0}) {
     if (index < 0 || index >= design.sections.length) return;
     _held = index;
-    _sectionStartBeat = beat;
   }
 
   void release() => _held = null;
 
-  /// Moves to the next section now (the operator's Next button): the next
-  /// part of the song's form, or the next section.
+  /// Moves on now (the operator's Next button): to the next cue of the
+  /// timeline, or the next section.
   void next({int beat = 0}) {
     _held = null;
-    _switch(_choose(0, null), beat, beat);
+    if (hasTimeline) {
+      if (_cue + 1 < _cueStarts.length) {
+        _moveTo(_cueStarts[_cue + 1]);
+      }
+      return;
+    }
+    _switch(_choose(0, null), beat);
   }
 
-  /// Call on every beat. Listens for the song moving to a new part (a
-  /// clear change in loudness and bass, which lands on a bar line) and
-  /// switches right then, early in the new part's first bar: to the next
-  /// part of the song's form when the design has one, else to the section
-  /// that suits the new energy. If no change is heard, it moves on when
-  /// the part has run its length. Returns true if it changed.
+  /// Call on every beat. With a timeline, the beats carry it when there
+  /// is no song position, and a clear change in loudness and bass (a new
+  /// part starting) pulls the timeline onto the nearest cue start. Without
+  /// one, the same changes pick the section that suits the new energy,
+  /// and the look moves on each phrase when nothing changes. Returns true
+  /// if the look changed.
   bool onBeat(BeatEvent beat, MusicState music) {
     if (music.silent) return false;
     return _step(
@@ -161,13 +229,11 @@ class BuskPlayer {
   }
 
   /// Call on every beat of the free-running clock when there is no audio
-  /// (or it has gone quiet): follows the song's form by its bar lengths,
-  /// or steps through the sections one phrase each. Returns true if it
-  /// changed.
+  /// (or it has gone quiet). Returns true if the look changed.
   bool onFreeBeat(int index) => _step(index, index, null);
 
   bool _step(int raw, int i, double? feel) {
-    if (_held != null) return false;
+    _listening = feel != null;
     final bar = i >= 0 ? i ~/ 4 : -((-i + 3) ~/ 4);
     final inBar = i - bar * 4;
     if (feel != null) {
@@ -180,43 +246,110 @@ class BuskPlayer {
       _barSum += feel;
       _barBeats++;
     }
-    if (design.sections.length < 2) return false;
     // Audio and the free clock count beats separately: re-base when the
     // count goes backwards, so a switch is never blocked for good.
     if (raw < _lastSwitchBeat) _lastSwitchBeat = raw;
     final sinceLast = raw - _lastSwitchBeat;
-    final downbeat = raw - inBar;
 
-    // 1. Heard: on the second beat of a bar, compare this bar so far with
-    // the four bars before it. Parts change on 4-bar lines; a very big
-    // change (a drop) counts on any bar.
+    // Heard: on the second beat of a bar, compare this bar so far with the
+    // four bars before it. Parts change on 4-bar lines; a very big change
+    // (a drop) counts on any bar.
+    var heard = 0;
+    double now = 0;
     if (feel != null && inBar == 1 && _barFeel.length >= 4 && sinceLast >= 8) {
       final before = _barFeel.sublist(_barFeel.length - 4);
       final ref = before.reduce((a, b) => a + b) / 4;
-      final now = _barSum / _barBeats;
+      now = _barSum / _barBeats;
       final change = now - ref;
-      final onLine = bar % 4 == 0;
-      if (change.abs() >= changeThreshold * (onLine ? 1 : 2)) {
+      if (change.abs() >= changeThreshold * (bar % 4 == 0 ? 1 : 2)) {
+        heard = change > 0 ? 1 : -1;
         // The old part's bars shouldn't pull the new part's average.
         _barFeel.clear();
-        return _switch(
-            _choose(change > 0 ? 1 : -1, _levelOf(now)), downbeat, raw);
       }
     }
 
-    // 2. Timed: the part has run its length (plus 4 bars' grace when
-    // listening, as the audio should have said so), on a 4-bar line.
-    if (inBar == 0 && bar % 4 == 0) {
-      final p = part;
-      final beats = p != null && p.bars > 0 ? p.bars * 4 : phraseBeats;
-      final due = beats + (feel != null && p != null ? 16 : 0);
-      if (sinceLast >= due) {
-        final level =
-            feel == null || _barFeel.isEmpty ? null : _levelOf(_barFeel.last);
-        return _switch(_choose(0, level), raw, raw);
+    if (hasTimeline) {
+      if (!_songClock) _barPos += 0.25;
+      if (_held != null) return false;
+      if (heard != 0) {
+        // The new part started on this bar's downbeat, a beat ago.
+        final at = _barPos - 0.25;
+        // The nearest cue start where the energy moves the way we heard.
+        // (Any nearby start if none does.)
+        int energyOf(int k) =>
+            design.sections[design.timeline[k].section].energy;
+        int pick(bool matchDirection) {
+          var best = -1;
+          for (var k = 0; k < _cueStarts.length; k++) {
+            final d = (_cueStarts[k] - at).abs();
+            if (d > snapBars) continue;
+            if (matchDirection) {
+              if (k == 0) continue;
+              final move = energyOf(k) - energyOf(k - 1);
+              if (move == 0 || (move > 0) != (heard > 0)) continue;
+            }
+            if (best < 0 || d < (_cueStarts[best] - at).abs()) best = k;
+          }
+          return best;
+        }
+
+        var best = pick(true);
+        if (best < 0) best = pick(false);
+        _lastSwitchBeat = raw;
+        if (best >= 0) {
+          _heardCue = best;
+          // Already on it (within a bar): nothing to fix.
+          if ((_cueStarts[best] - at).abs() >= 1) {
+            return _moveTo(_cueStarts[best] + 0.25);
+          }
+        }
       }
+      return _updateCue();
+    }
+
+    if (_held != null || design.sections.length < 2) return false;
+    if (heard != 0) {
+      return _switch(_choose(heard, _levelOf(now)), raw);
+    }
+    // Timed: nothing heard for a phrase, on a 4-bar line.
+    if (inBar == 0 && bar % 4 == 0 && sinceLast >= phraseBeats) {
+      final level =
+          feel == null || _barFeel.isEmpty ? null : _levelOf(_barFeel.last);
+      return _switch(_choose(0, level), raw);
     }
     return false;
+  }
+
+  /// Moves the timeline to [bar], keeping the correction for the song
+  /// clock.
+  bool _moveTo(double bar) {
+    _barOffset += bar - _barPos;
+    _barPos = bar;
+    return _updateCue();
+  }
+
+  bool _updateCue() {
+    var k = 0;
+    while (k + 1 < _cueStarts.length && _cueStarts[k + 1] <= _barPos) {
+      k++;
+    }
+    if (k == _cue) return false;
+    // Listening, and the clock says the next part starts, changing the
+    // energy: wait (up to [waitBars]) to hear it, so Claude's lengths being
+    // a little long don't bring the change in early. A change heard sooner
+    // pulls the timeline forward instead.
+    if (_listening &&
+        k == _cue + 1 &&
+        _heardCue != k &&
+        _cue >= 0 &&
+        design.sections[design.timeline[k].section].energy !=
+            design.sections[design.timeline[_cue].section].energy &&
+        _barPos - _cueStarts[k] < waitBars) {
+      return false;
+    }
+    _cue = k;
+    _section = design.timeline[k].section;
+    return true;
   }
 
   void _pushBar(double f) {
@@ -234,55 +367,32 @@ class BuskPlayer {
     return (1 + 4 * ((feel - _songLow) / range).clamp(0.0, 1.0)).round();
   }
 
-  bool _switch(int target, int startBeat, int raw) {
+  bool _switch(int target, int raw) {
     final changed = target != _section;
     _section = target;
-    _sectionStartBeat = startBeat;
     _lastSwitchBeat = raw;
     return changed;
   }
 
-  /// The section to move to. [dir] is how the music moved: 1 up, -1 down,
-  /// 0 unknown (timed). [level] is the new energy within this song, if
-  /// known.
+  /// Without a timeline: the section to move to. [dir] is how the music
+  /// moved (1 up, -1 down, 0 unknown); [level] the new energy within this
+  /// song, if known.
   int _choose(int dir, int? level) {
     final sections = design.sections;
-    final st = design.structure;
     final cur = sections[_section].energy;
-    if (st.isNotEmpty) {
-      // Next part of the song's form. If the music clearly went the other
-      // way (Claude's lengths or order are off), look a few parts ahead for
-      // one that matches.
-      var next = (_part + 1) % st.length;
-      if (dir != 0 &&
-          !_movesWith(sections[st[next].section].energy, cur, dir)) {
-        for (var k = 1; k <= 3; k++) {
-          final j = (_part + 1 + k) % st.length;
-          if (_movesWith(sections[st[j].section].energy, cur, dir)) {
-            next = j;
-            break;
-          }
-        }
-      }
-      _part = next;
-      return st[next].section;
-    }
     if (dir != 0) {
-      // No form: the section in that direction nearest the new level.
       int? best;
       for (var j = 0; j < sections.length; j++) {
-        if (!_movesWith(sections[j].energy, cur, dir)) continue;
+        final e = sections[j].energy;
+        if (dir > 0 ? e <= cur : e >= cur) continue;
         final want = level ?? cur + dir;
         if (best == null ||
-            (sections[j].energy - want).abs() <
-                (sections[best].energy - want).abs()) {
+            (e - want).abs() < (sections[best].energy - want).abs()) {
           best = j;
         }
       }
       if (best != null) return best;
     }
-    // Timed, or nothing in that direction: the next section in order
-    // that suits the energy (within a level).
     for (var k = 1; k < sections.length; k++) {
       final j = (_section + k) % sections.length;
       if (level == null || (sections[j].energy - level).abs() <= 1) return j;
@@ -290,8 +400,10 @@ class BuskPlayer {
     return _section;
   }
 
-  static bool _movesWith(int energy, int cur, int dir) =>
-      dir > 0 ? energy > cur : energy < cur;
+  int _renderedMarker = 1 << 30;
+  double _accentFrom = double.negativeInfinity;
+  double _cueLevel = 1;
+  int _colourShift = 0;
 
   /// Renders every fixture in the rig's groups. [beats] is the continuous
   /// beat position (music.beatPosition, or a free-running clock when there
@@ -304,9 +416,22 @@ class BuskPlayer {
   }) {
     final out = <String, FixtureUpdate>{};
     final s = section;
-    final inAccent = s.accent != Accent.none &&
-        beats - _sectionStartBeat < 1 &&
-        beats >= _sectionStartBeat;
+    final cue = _held == null ? part : null;
+    // A cue (or section) starts with its accent: one beat from when it
+    // first rendered.
+    final marker = cue != null ? _cue : -1 - sectionIndex;
+    if (marker != _renderedMarker) {
+      _renderedMarker = marker;
+      _accentFrom = beats;
+    }
+    final accentKind =
+        cue != null && cue.accent != Accent.none ? cue.accent : s.accent;
+    final inAccent = accentKind != Accent.none &&
+        beats - _accentFrom < 1 &&
+        beats >= _accentFrom;
+    _cueLevel =
+        cue == null ? 1 : cue.levelAt((_barPos - _cueStarts[_cue]) / cue.bars);
+    _colourShift = cue?.colourShift ?? 0;
     // A section's look for a group: its own, else the `all` look.
     GroupLook? lookFor(String groupId) {
       GroupLook? all;
@@ -338,7 +463,7 @@ class BuskPlayer {
                 seconds,
                 live,
                 aim,
-                accent: inAccent ? s.accent : Accent.none,
+                accent: inAccent ? accentKind : Accent.none,
               );
       }
     }
@@ -390,12 +515,13 @@ class BuskPlayer {
     } else if (accent == Accent.flash) {
       level = 1;
     }
-    level = (level * live.master).clamp(0.0, 1.0);
+    level = (level * live.master * (strobing ? 1 : _cueLevel)).clamp(0.0, 1.0);
 
     // Colour.
     final pal = [
       for (final c in look.colours)
-        if (c < design.palette.length) design.palette[c],
+        if (c < design.palette.length)
+          design.palette[(c + _colourShift) % design.palette.length],
     ];
     if (pal.isEmpty) pal.add(design.palette.first);
     // Wheels can't crossfade and need travel time: snap, at most every 2

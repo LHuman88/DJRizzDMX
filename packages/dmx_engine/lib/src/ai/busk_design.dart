@@ -307,14 +307,62 @@ class BuskSection {
       };
 }
 
-/// One part of the song's form: which section plays, and for how many
-/// bars (0 when Claude isn't sure).
+/// How a cue's intensity moves across its bars.
+enum Ramp { none, up, down }
+
+/// One cue of the song's timeline: which section's looks play, for how
+/// many bars, and how hard. The timeline runs start to finish through the
+/// whole song, so nothing loops: a second chorus can be bigger than the
+/// first, a build can rise bar by bar into the drop.
 class BuskPart {
-  const BuskPart(this.section, this.bars);
+  const BuskPart(
+    this.section,
+    this.bars, {
+    this.level = 1,
+    this.ramp = Ramp.none,
+    this.accent = Accent.none,
+    this.colourShift = 0,
+    this.label = '',
+  });
+
+  /// Index into [BuskDesign.sections] (the looks).
   final int section;
+
+  /// Length in bars of 4 beats (at least 1 once parsed).
   final int bars;
 
-  Map<String, dynamic> toJson() => {'section': section, 'bars': bars};
+  /// 0.2–1: how hard the looks play in this cue.
+  final double level;
+  final Ramp ramp;
+
+  /// A hit on the cue's first beat.
+  final Accent accent;
+
+  /// Moves every look's colours along the palette, so a repeated section
+  /// can change colour.
+  final int colourShift;
+
+  /// What this part of the song is, e.g. "verse 2" or "final chorus".
+  final String label;
+
+  /// Intensity multiplier [t] (0–1) of the way through the cue.
+  double levelAt(double t) =>
+      level *
+      switch (ramp) {
+        Ramp.none => 1.0,
+        Ramp.up => 0.35 + 0.65 * t.clamp(0.0, 1.0),
+        Ramp.down => 1 - 0.65 * t.clamp(0.0, 1.0),
+      };
+
+  Map<String, dynamic> toJson() => {
+        'section': section,
+        'bars': bars,
+        'level': level,
+        'ramp': ramp.name,
+        'accent': accent.name,
+        'colourShift': colourShift,
+        'label': label,
+      };
 }
 
 /// A lighting plan for one song: a palette and a look per section. Made by
@@ -330,14 +378,18 @@ class BuskDesign {
     this.bpm = 0,
     this.recognised = false,
     this.source = 'claude',
-    this.structure = const [],
+    this.timeline = const [],
   });
 
   final String summary;
 
-  /// The song's form in order (intro, verse, chorus, verse…), each part
-  /// pointing at a section. Empty when unknown (fallback, older caches).
-  final List<BuskPart> structure;
+  /// The whole song as a timeline of cues in playing order, each pointing
+  /// at a section's looks. Empty when unknown (fallback, older caches):
+  /// the player then changes sections from the live energy instead.
+  final List<BuskPart> timeline;
+
+  /// Total length of the timeline in bars.
+  int get timelineBars => timeline.fold(0, (a, p) => a + p.bars);
   final List<Rgb> palette;
   final List<String> paletteNames;
   final List<BuskSection> sections;
@@ -361,7 +413,7 @@ class BuskDesign {
         bpm: bpm,
         recognised: recognised,
         source: s,
-        structure: structure,
+        timeline: timeline,
       );
 
   /// Section whose energy is nearest [level] (1–5); ties go to the first.
@@ -390,7 +442,7 @@ class BuskDesign {
             },
         ],
         'sections': [for (final s in sections) s.toJson()],
-        'structure': [for (final p in structure) p.toJson()],
+        'timeline': [for (final p in timeline) p.toJson()],
         'source': source,
       };
 
@@ -454,17 +506,27 @@ class BuskDesign {
     if (sections.isEmpty) {
       throw const FormatException('The design has no usable sections');
     }
-    final structure = <BuskPart>[
-      for (final p in (json['structure'] as List? ?? const []))
+    final timeline = <BuskPart>[
+      for (final p in (json['timeline'] as List? ??
+          json['structure'] as List? ??
+          const []))
         if (p is Map && indexOf[(p['section'] as num?)?.toInt()] != null)
           BuskPart(
             indexOf[(p['section'] as num).toInt()]!,
-            _d(p['bars'], 0, 0, 256).round(),
+            max(1, _d(p['bars'], 8, 0, 128).round()),
+            level: _d(p['level'], 1, 0.2, 1),
+            ramp: _pick(Ramp.values, p['ramp'], Ramp.none),
+            accent: () {
+              final a = _pick(Accent.values, p['accent'], Accent.none);
+              return !allowStrobe && a == Accent.strobe ? Accent.flash : a;
+            }(),
+            colourShift: _d(p['colourShift'], 0, 0, 7).round(),
+            label: ((p['label'] as String?) ?? '').trim(),
           ),
     ];
     final track = (json['track'] as Map?) ?? const {};
     return BuskDesign(
-      structure: structure.length > 64 ? structure.sublist(0, 64) : structure,
+      timeline: timeline.length > 120 ? timeline.sublist(0, 120) : timeline,
       summary: (json['summary'] as String?) ?? '',
       palette: palette,
       paletteNames: names,
@@ -603,11 +665,16 @@ class BuskDesign {
           'looks': {'type': 'array', 'items': look},
         }),
       },
-      'structure': {
+      'timeline': {
         'type': 'array',
         'items': obj({
+          'label': {'type': 'string'},
           'section': {'type': 'integer'},
           'bars': {'type': 'integer'},
+          'level': num,
+          'ramp': en(Ramp.values),
+          'accent': en(Accent.values),
+          'colourShift': {'type': 'integer'},
         }),
       },
     });

@@ -518,11 +518,17 @@ class _BuskCard extends StatelessWidget {
                 ),
             ],
           ),
-          if (d.structure.isNotEmpty) ...[
+          if (d.timeline.isNotEmpty && p?.part != null) ...[
             const SizedBox(height: 8),
             Text(
-              'Song form: ${[for (final part in d.structure) identical(part, p?.part) ? '▶ ${d.sections[part.section].name.toUpperCase()}' : d.sections[part.section].name].join(' · ')}',
-              key: const Key('busk-form'),
+              [
+                'Now: ${p!.part!.label.isEmpty ? d.sections[p.part!.section].name : p.part!.label}',
+                'bar ${p.barPosition.floor() + 1} of ${d.timelineBars}',
+                if (p.nextPart != null)
+                  'next: ${p.nextPart!.label.isEmpty ? d.sections[p.nextPart!.section].name : p.nextPart!.label} '
+                      'at bar ${p.partStartBar + p.part!.bars + 1}',
+              ].join(' · '),
+              key: const Key('busk-timeline'),
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ],

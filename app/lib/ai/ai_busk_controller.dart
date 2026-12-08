@@ -120,13 +120,19 @@ class AiBuskController extends ChangeNotifier {
     _updateLive();
     running = true;
     final song = music.nowPlaying;
-    final d = song == null ? _fallback(null) : await _designFor(song);
+    // Cached or fallback now; Claude is asked once the player exists, so a
+    // fast reply can't be overwritten by the fallback.
+    final cached = song == null
+        ? null
+        : cache.get(_cacheKey(song.key), busRig!);
+    final d = cached ?? _fallback(song);
     player = BuskPlayer(busRig!, d, changeRate: biases.changeRate)
       ..load(
         d,
         energyLevel: music.state.silent ? 3 : music.state.energyLevel,
         atSeconds: _songSeconds(song),
         bpm: music.isLocked ? music.bpm : 0,
+        durationSeconds: _durationOf(song),
       );
     design = d;
     designTrack = song;
@@ -139,6 +145,9 @@ class AiBuskController extends ChangeNotifier {
     });
     _lookedAhead = null;
     _lookAheadSeen = null;
+    if (song != null && cached == null) {
+      unawaited(_askClaude(song, apply: true));
+    }
     _lookAhead();
     notifyListeners();
   }
@@ -235,6 +244,15 @@ class AiBuskController extends ChangeNotifier {
     } else {
       _lastFreeBeat = null;
     }
+    // The song's own clock drives the timeline when we know where we are.
+    final track = designTrack;
+    if (p.syncSong(
+      track != null && track.sameTrack(music.nowPlaying)
+          ? music.songSeconds
+          : null,
+    )) {
+      notifyListeners();
+    }
     rig.sendLive(
       p.render(
         beats: beats,
@@ -330,6 +348,7 @@ class AiBuskController extends ChangeNotifier {
         NowPlaying(
           title: next.title,
           artist: next.artist,
+          duration: next.duration,
           // Usually the same playlist; helps Claude place the song.
           playlist: song.playlist,
           source: 'queue',
@@ -344,8 +363,12 @@ class AiBuskController extends ChangeNotifier {
   double? _songSeconds(NowPlaying? song) {
     final np = music.nowPlaying;
     if (song == null || np == null || !np.sameTrack(song)) return null;
-    final p = np.position;
-    return p == null ? null : p.inMilliseconds / 1000;
+    return music.songSeconds;
+  }
+
+  double? _durationOf(NowPlaying? song) {
+    final d = song?.duration ?? music.nowPlaying?.duration;
+    return d == null ? null : d.inMilliseconds / 1000;
   }
 
   void _apply(BuskDesign d, NowPlaying? song) {
@@ -357,6 +380,7 @@ class AiBuskController extends ChangeNotifier {
       beat: music.state.beatCount,
       atSeconds: _songSeconds(song),
       bpm: music.isLocked ? music.bpm : 0,
+      durationSeconds: _durationOf(song),
     );
     if (d.summary.isNotEmpty && d.source != 'fallback') {
       _recent.add(d.summary);

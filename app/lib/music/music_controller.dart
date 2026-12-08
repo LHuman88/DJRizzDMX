@@ -68,6 +68,9 @@ class MusicController extends ChangeNotifier {
   Stream<BeatEvent> get beats => _beats.stream;
 
   NowPlaying? nowPlaying;
+
+  /// When [nowPlaying] was read, to carry its position forward.
+  DateTime? nowPlayingAt;
   String? songError;
   SpotifyClient? spotify;
   final _trackChanged = StreamController<NowPlaying>.broadcast();
@@ -76,6 +79,20 @@ class MusicController extends ChangeNotifier {
   Stream<NowPlaying> get onTrackChanged => _trackChanged.stream;
 
   bool get listening => source != AudioSourceKind.off && _tracker != null;
+
+  /// Seconds into the song playing now: its last read position carried
+  /// forward while it plays. Null when unknown, or when the last read is
+  /// too old to trust.
+  double? get songSeconds {
+    final np = nowPlaying;
+    final at = nowPlayingAt;
+    final pos = np?.position;
+    if (np == null || at == null || pos == null) return null;
+    final since = DateTime.now().difference(at);
+    if (since > const Duration(seconds: 15)) return null;
+    final s = pos.inMicroseconds / 1e6;
+    return np.playing ? s + since.inMicroseconds / 1e6 : s;
+  }
 
   /// True when the audio tempo is confident: effects can follow it.
   bool get isLocked => listening && state.locked;
@@ -299,6 +316,7 @@ class MusicController extends ChangeNotifier {
   void setNowPlaying(NowPlaying? song) {
     final changed = song != null && !song.sameTrack(nowPlaying);
     nowPlaying = song;
+    nowPlayingAt = DateTime.now();
     if (changed) _trackChanged.add(song);
     notifyListeners();
   }
