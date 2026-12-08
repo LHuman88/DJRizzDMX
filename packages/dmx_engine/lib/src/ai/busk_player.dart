@@ -78,16 +78,6 @@ class BuskPlayer {
 
   late List<double> _cueStarts = const [];
 
-  /// True while beats come with audio, so changes can be heard.
-  bool _listening = false;
-
-  /// A cue whose start was heard in the audio: it may begin at once.
-  int _heardCue = -1;
-
-  /// How long (bars) a cue that changes the energy waits for its change to
-  /// be heard before the clock moves on anyway.
-  static const waitBars = 4.0;
-
   // How the music feels (loudness and bass, 0–1) bar by bar, to hear the
   // song move from one part to the next.
   final List<double> _barFeel = [];
@@ -113,6 +103,15 @@ class BuskPlayer {
   /// Bars into the timeline (for the UI).
   double get barPosition => _barPos;
 
+  /// Index of the cue playing, or -1 without a timeline (for the UI).
+  int get cueIndex => _cue;
+
+  /// The bar each cue starts on (for the UI).
+  List<double> get cueStarts => List.unmodifiable(_cueStarts);
+
+  /// Seconds per bar on the song clock (for the UI's countdowns).
+  double get secondsPerBar => _secPerBar;
+
   /// The bar the current cue starts on (for the UI).
   int get partStartBar => _cue >= 0 ? _cueStarts[_cue].round() : 0;
 
@@ -129,7 +128,7 @@ class BuskPlayer {
   static const changeThreshold = 0.12;
 
   /// How far (bars) a change heard in the audio may pull the timeline.
-  static const snapBars = 6.0;
+  static const snapBars = 4.0;
 
   /// Loads a new design. With a timeline it starts at [atSeconds] into the
   /// song (the start if unknown); without one, at the section nearest
@@ -153,8 +152,6 @@ class BuskPlayer {
     _songHigh = double.negativeInfinity;
     _barOffset = 0;
     _songClock = false;
-    _listening = false;
-    _heardCue = -1;
     final tl = d.timeline;
     var at = 0;
     _cueStarts = [
@@ -233,7 +230,6 @@ class BuskPlayer {
   bool onFreeBeat(int index) => _step(index, index, null);
 
   bool _step(int raw, int i, double? feel) {
-    _listening = feel != null;
     final bar = i >= 0 ? i ~/ 4 : -((-i + 3) ~/ 4);
     final inBar = i - bar * 4;
     if (feel != null) {
@@ -297,7 +293,6 @@ class BuskPlayer {
         if (best < 0) best = pick(false);
         _lastSwitchBeat = raw;
         if (best >= 0) {
-          _heardCue = best;
           // Already on it (within a bar): nothing to fix.
           if ((_cueStarts[best] - at).abs() >= 1) {
             return _moveTo(_cueStarts[best] + 0.25);
@@ -333,20 +328,9 @@ class BuskPlayer {
     while (k + 1 < _cueStarts.length && _cueStarts[k + 1] <= _barPos) {
       k++;
     }
+    // Changes land on the planned bar. A change heard in the audio only
+    // nudges the timeline (see [_step]), never holds it back.
     if (k == _cue) return false;
-    // Listening, and the clock says the next part starts, changing the
-    // energy: wait (up to [waitBars]) to hear it, so Claude's lengths being
-    // a little long don't bring the change in early. A change heard sooner
-    // pulls the timeline forward instead.
-    if (_listening &&
-        k == _cue + 1 &&
-        _heardCue != k &&
-        _cue >= 0 &&
-        design.sections[design.timeline[k].section].energy !=
-            design.sections[design.timeline[_cue].section].energy &&
-        _barPos - _cueStarts[k] < waitBars) {
-      return false;
-    }
     _cue = k;
     _section = design.timeline[k].section;
     return true;
