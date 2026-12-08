@@ -185,6 +185,50 @@ void main() {
       }
     });
 
+    test('every group gets a look in every section, so no light goes dark', () {
+      final ids = rig.groupIds.toList();
+      expect(ids.length, greaterThan(1));
+      final j = sampleDesignJson();
+      final verse = (j['sections'] as List)[0] as Map;
+      final verseLook = (verse['looks'] as List).first as Map;
+      // Verse names only the first group; the second section only a
+      // misspelt group (dropped), so it has no looks for anyone else.
+      j['sections'] = [
+        {
+          ...verse,
+          'looks': [
+            {...verseLook, 'group': ids.first},
+          ],
+        },
+        {
+          ...verse,
+          'name': 'chorus',
+          'energy': 4,
+          'looks': [
+            {...verseLook, 'group': ids.last},
+            {...verseLook, 'group': 'no-such-group'},
+          ],
+        },
+      ];
+      final d = BuskDesign.fromJson(j, groupIds: rig.groupIds);
+      for (final s in d.sections) {
+        for (final id in ids) {
+          expect(s.looks.where((l) => l.group == id), hasLength(1),
+              reason: '${s.name} / $id');
+        }
+      }
+      // Verse borrows the chorus look for the last group, and back.
+      expect(d.sections[0].looks.map((l) => l.group).toSet(), ids.toSet());
+      final p = BuskPlayer(rig, d)..load(d, energyLevel: 3);
+      for (final si in [0, 1]) {
+        p.hold(si);
+        final out = p.render(beats: 0.5, seconds: 0.25);
+        for (final f in rig.groups.expand((g) => g.fixtureIds)) {
+          expect(out[f]!.intensity, greaterThan(0), reason: f);
+        }
+      }
+    });
+
     test('round-trips through JSON (the design cache)', () {
       final d = BuskDesign.fromJson(sampleDesignJson(), groupIds: rig.groupIds);
       final again = BuskDesign.fromJson(

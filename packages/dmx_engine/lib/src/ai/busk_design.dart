@@ -437,13 +437,69 @@ class BuskDesign {
       summary: (json['summary'] as String?) ?? '',
       palette: palette,
       paletteNames: names,
-      sections: sections,
+      sections: _coverEveryGroup(sections, groupIds, palette.length),
       genre: (track['genre'] as String?) ?? '',
       mood: (track['mood'] as String?) ?? '',
       bpm: _d(track['bpm'], 0, 0, 250),
       recognised: track['recognised'] == true,
       source: (json['source'] as String?) ?? 'claude',
     );
+  }
+
+  /// Gives every group a look in every section. A section with no look
+  /// for a group (and no `all` look) used to leave that group dark and
+  /// still for as long as the section played, which showed as some lights
+  /// stopping when a new song's design loaded. The group borrows its look
+  /// from the nearest section that has one, else this section's first look.
+  static List<BuskSection> _coverEveryGroup(
+    List<BuskSection> sections,
+    Set<String> groupIds,
+    int paletteSize,
+  ) {
+    bool covers(BuskSection s, String id) =>
+        s.looks.any((l) => l.group == id || l.group == 'all');
+    GroupLook? own(BuskSection s, String id) {
+      for (final l in s.looks) {
+        if (l.group == id) return l;
+      }
+      for (final l in s.looks) {
+        if (l.group == 'all') return l;
+      }
+      return null;
+    }
+
+    return [
+      for (var i = 0; i < sections.length; i++)
+        () {
+          final s = sections[i];
+          final missing = [
+            for (final id in groupIds)
+              if (!covers(s, id)) id,
+          ];
+          if (missing.isEmpty) return s;
+          final added = <GroupLook>[];
+          for (final id in missing) {
+            GroupLook? borrow;
+            for (var d = 1; d < sections.length && borrow == null; d++) {
+              for (final j in [i - d, i + d]) {
+                if (j < 0 || j >= sections.length) continue;
+                borrow ??= own(sections[j], id);
+              }
+            }
+            borrow ??= s.looks.first;
+            added.add(GroupLook.fromJson(
+              {...borrow.toJson(), 'group': id},
+              paletteSize: paletteSize,
+            ));
+          }
+          return BuskSection(
+            name: s.name,
+            energy: s.energy,
+            looks: [...s.looks, ...added],
+            accent: s.accent,
+          );
+        }(),
+    ];
   }
 
   /// JSON schema for Claude's structured output. Every object is closed
