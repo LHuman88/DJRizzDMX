@@ -518,6 +518,14 @@ class _BuskCard extends StatelessWidget {
                 ),
             ],
           ),
+          if (d.structure.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Song form: ${[for (final part in d.structure) identical(part, p?.part) ? '▶ ${d.sections[part.section].name.toUpperCase()}' : d.sections[part.section].name].join(' · ')}',
+              key: const Key('busk-form'),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
           const SizedBox(height: 12),
           Wrap(
             spacing: 8,

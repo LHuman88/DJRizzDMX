@@ -307,6 +307,16 @@ class BuskSection {
       };
 }
 
+/// One part of the song's form: which section plays, and for how many
+/// bars (0 when Claude isn't sure).
+class BuskPart {
+  const BuskPart(this.section, this.bars);
+  final int section;
+  final int bars;
+
+  Map<String, dynamic> toJson() => {'section': section, 'bars': bars};
+}
+
 /// A lighting plan for one song: a palette and a look per section. Made by
 /// Claude (or [BuskDesign.fallback] offline); played by [BuskPlayer].
 class BuskDesign {
@@ -320,9 +330,14 @@ class BuskDesign {
     this.bpm = 0,
     this.recognised = false,
     this.source = 'claude',
+    this.structure = const [],
   });
 
   final String summary;
+
+  /// The song's form in order (intro, verse, chorus, verse…), each part
+  /// pointing at a section. Empty when unknown (fallback, older caches).
+  final List<BuskPart> structure;
   final List<Rgb> palette;
   final List<String> paletteNames;
   final List<BuskSection> sections;
@@ -346,6 +361,7 @@ class BuskDesign {
         bpm: bpm,
         recognised: recognised,
         source: s,
+        structure: structure,
       );
 
   /// Section whose energy is nearest [level] (1–5); ties go to the first.
@@ -374,6 +390,7 @@ class BuskDesign {
             },
         ],
         'sections': [for (final s in sections) s.toJson()],
+        'structure': [for (final p in structure) p.toJson()],
         'source': source,
       };
 
@@ -401,7 +418,11 @@ class BuskDesign {
       throw const FormatException('The design has no valid colours');
     }
     final sections = <BuskSection>[];
+    // Claude's section index -> ours, as unusable sections are dropped.
+    final indexOf = <int, int>{};
+    var given = -1;
     for (final s in (json['sections'] as List? ?? const [])) {
+      given++;
       if (s is! Map) continue;
       final looks = <GroupLook>[];
       for (final l in (s['looks'] as List? ?? const [])) {
@@ -421,6 +442,7 @@ class BuskDesign {
       if (looks.isEmpty) continue;
       var accent = _pick(Accent.values, s['accent'], Accent.none);
       if (!allowStrobe && accent == Accent.strobe) accent = Accent.flash;
+      indexOf[given] = sections.length;
       sections.add(BuskSection(
         name: (s['name'] as String?) ?? 'Section ${sections.length + 1}',
         energy: (_d(s['energy'], 3, 1, 5)).round(),
@@ -432,18 +454,83 @@ class BuskDesign {
     if (sections.isEmpty) {
       throw const FormatException('The design has no usable sections');
     }
+    final structure = <BuskPart>[
+      for (final p in (json['structure'] as List? ?? const []))
+        if (p is Map && indexOf[(p['section'] as num?)?.toInt()] != null)
+          BuskPart(
+            indexOf[(p['section'] as num).toInt()]!,
+            _d(p['bars'], 0, 0, 256).round(),
+          ),
+    ];
     final track = (json['track'] as Map?) ?? const {};
     return BuskDesign(
+      structure: structure.length > 64 ? structure.sublist(0, 64) : structure,
       summary: (json['summary'] as String?) ?? '',
       palette: palette,
       paletteNames: names,
-      sections: sections,
+      sections: _coverEveryGroup(sections, groupIds, palette.length),
       genre: (track['genre'] as String?) ?? '',
       mood: (track['mood'] as String?) ?? '',
       bpm: _d(track['bpm'], 0, 0, 250),
       recognised: track['recognised'] == true,
       source: (json['source'] as String?) ?? 'claude',
     );
+  }
+
+  /// Gives every group a look in every section. A section with no look
+  /// for a group (and no `all` look) used to leave that group dark and
+  /// still for as long as the section played, which showed as some lights
+  /// stopping when a new song's design loaded. The group borrows its look
+  /// from the nearest section that has one, else this section's first look.
+  static List<BuskSection> _coverEveryGroup(
+    List<BuskSection> sections,
+    Set<String> groupIds,
+    int paletteSize,
+  ) {
+    bool covers(BuskSection s, String id) =>
+        s.looks.any((l) => l.group == id || l.group == 'all');
+    GroupLook? own(BuskSection s, String id) {
+      for (final l in s.looks) {
+        if (l.group == id) return l;
+      }
+      for (final l in s.looks) {
+        if (l.group == 'all') return l;
+      }
+      return null;
+    }
+
+    return [
+      for (var i = 0; i < sections.length; i++)
+        () {
+          final s = sections[i];
+          final missing = [
+            for (final id in groupIds)
+              if (!covers(s, id)) id,
+          ];
+          if (missing.isEmpty) return s;
+          final added = <GroupLook>[];
+          for (final id in missing) {
+            GroupLook? borrow;
+            for (var d = 1; d < sections.length && borrow == null; d++) {
+              for (final j in [i - d, i + d]) {
+                if (j < 0 || j >= sections.length) continue;
+                borrow ??= own(sections[j], id);
+              }
+            }
+            borrow ??= s.looks.first;
+            added.add(GroupLook.fromJson(
+              {...borrow.toJson(), 'group': id},
+              paletteSize: paletteSize,
+            ));
+          }
+          return BuskSection(
+            name: s.name,
+            energy: s.energy,
+            looks: [...s.looks, ...added],
+            accent: s.accent,
+          );
+        }(),
+    ];
   }
 
   /// JSON schema for Claude's structured output. Every object is closed
@@ -514,6 +601,13 @@ class BuskDesign {
           'energy': {'type': 'integer'},
           'accent': en(Accent.values),
           'looks': {'type': 'array', 'items': look},
+        }),
+      },
+      'structure': {
+        'type': 'array',
+        'items': obj({
+          'section': {'type': 'integer'},
+          'bars': {'type': 'integer'},
         }),
       },
     });
