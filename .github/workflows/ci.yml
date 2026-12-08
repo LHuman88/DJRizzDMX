@@ -93,7 +93,7 @@ jobs:
           This release is replaced automatically every time a change lands on main."
 
   apple:
-    name: iPad and macOS build (unsigned)
+    name: macOS build (unsigned)
     runs-on: macos-latest
     needs: test
     steps:
@@ -103,7 +103,13 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
-      - working-directory: app
-        run: |
-          flutter build ios --release --no-codesign
-          flutter build macos --release
+      # iPad build paused while we focus on Windows. To turn it back on,
+      # delete the `if: false` line below (and put "iPad and" back in the
+      # job name above).
+      - name: iPad build (paused)
+        if: false
+        working-directory: app
+        run: flutter build ios --release --no-codesign
+      - name: macOS build
+        working-directory: app
+        run: flutter build macos --release
