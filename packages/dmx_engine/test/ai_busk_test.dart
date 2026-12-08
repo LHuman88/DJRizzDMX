@@ -379,28 +379,23 @@ void main() {
       expect(p1, isNot(p0));
     });
 
-    test('changes section on a phrase boundary or a held energy jump', () {
+    test('holding a section ignores the music', () {
       final p = BuskPlayer(rig, design, changeRate: 1)
         ..load(design, energyLevel: 3);
-      const loud =
-          MusicState(bpm: 124, confidence: 1, energy: 1, silent: false);
-      // A jump of 2+ levels switches on a bar once it has lasted a bar.
-      var changed = false;
-      for (var i = 1; i <= 8 && !changed; i++) {
-        changed = p.onBeat(
-            BeatEvent(
-                index: i, time: i * 0.5, bpm: 124, isDownbeat: i % 4 == 0),
-            loud);
-      }
-      expect(changed, isTrue);
-      expect(p.section.name, 'drop');
-      // Holding a section ignores the music.
       p.hold(0);
-      expect(
-          p.onBeat(
-              const BeatEvent(index: 64, time: 32, bpm: 124, isDownbeat: true),
-              loud),
-          isFalse);
+      for (var i = 1; i <= 200; i++) {
+        expect(
+            p.onBeat(
+                BeatEvent(
+                    index: i, time: i * 0.5, bpm: 124, isDownbeat: i % 4 == 0),
+                MusicState(
+                    bpm: 124,
+                    confidence: 1,
+                    level: i > 100 ? 1 : 0.2,
+                    low: i > 100 ? 1 : 0.2,
+                    silent: false)),
+            isFalse);
+      }
       expect(p.section.name, 'verse');
     });
   });
@@ -408,68 +403,193 @@ void main() {
   group('BuskPlayer song sections', () {
     BuskSection sec(String name, int energy) =>
         BuskSection(name: name, energy: energy, looks: const []);
-    final song = BuskDesign(
+    final sections = [
+      sec('intro', 2),
+      sec('verse', 3),
+      sec('chorus', 4),
+      sec('drop', 5),
+      sec('breakdown', 1),
+    ];
+    final noForm =
+        BuskDesign(summary: '', palette: const [], sections: sections);
+    // intro 8 · verse 16 · chorus 8 · verse 16 · chorus 8 · breakdown 8
+    // · drop 16 bars.
+    const formParts = [
+      BuskPart(0, 8),
+      BuskPart(1, 16),
+      BuskPart(2, 8),
+      BuskPart(1, 16),
+      BuskPart(2, 8),
+      BuskPart(4, 8),
+      BuskPart(3, 16),
+    ];
+    final withForm = BuskDesign(
       summary: '',
       palette: const [],
-      sections: [
-        sec('intro', 2),
-        sec('verse', 3),
-        sec('chorus', 3),
-        sec('build', 4),
-        sec('drop', 5),
-      ],
+      sections: sections,
+      structure: formParts,
+      bpm: 120,
     );
     BeatEvent beat(int i) =>
-        BeatEvent(index: i, time: i * 0.5, bpm: 124, isDownbeat: i % 4 == 0);
+        BeatEvent(index: i, time: i * 0.5, bpm: 120, isDownbeat: i % 4 == 0);
+    MusicState feel(double f) =>
+        MusicState(bpm: 120, confidence: 1, level: f, low: f, silent: false);
 
-    List<String> play(BuskPlayer p, MusicState m, int beats) {
-      final seen = [p.section.name];
-      for (var i = 1; i <= beats; i++) {
-        if (p.onBeat(beat(i), m)) seen.add(p.section.name);
+    /// Plays [bars] of (bars, feel) and returns each change as
+    /// (beat, section name).
+    List<(int, String)> play(BuskPlayer p, List<(int, double)> song) {
+      final out = <(int, String)>[];
+      var i = 0;
+      for (final (bars, f) in song) {
+        for (var b = 0; b < bars * 4; b++, i++) {
+          if (p.onBeat(beat(i), feel(f))) out.add((i, p.section.name));
+        }
       }
-      return seen;
+      return out;
     }
 
-    test('steady energy still steps through the sections that fit', () {
-      // Energy 0.5 is level 3: verse and chorus share it; intro and build
-      // are one level away. Before, only the verse ever played.
-      const steady =
-          MusicState(bpm: 124, confidence: 1, energy: 0.5, silent: false);
-      final p = BuskPlayer(rig, song, changeRate: 1)
-        ..load(song, energyLevel: 3);
-      final seen = play(p, steady, 32 * 5);
-      expect(seen.take(5), ['verse', 'chorus', 'build', 'intro', 'verse']);
-      expect(seen, isNot(contains('drop'))); // Two levels too high.
+    test(
+        'follows the song form, changing on the second beat of the new '
+        'part', () {
+      final p = BuskPlayer(rig, withForm)..load(withForm);
+      expect(p.section.name, 'intro');
+      final changes = play(p, [
+        (8, 0.3), // intro
+        (16, 0.45), // verse
+        (8, 0.75), // chorus
+        (16, 0.45), // verse
+        (8, 0.75), // chorus
+        (8, 0.15), // breakdown
+        (16, 0.95), // drop
+      ]);
+      expect(changes, [
+        (8 * 4 + 1, 'verse'),
+        (24 * 4 + 1, 'chorus'),
+        (32 * 4 + 1, 'verse'),
+        (48 * 4 + 1, 'chorus'),
+        (56 * 4 + 1, 'breakdown'),
+        (64 * 4 + 1, 'drop'),
+      ]);
     });
 
-    test('changes only on phrase starts', () {
-      const steady =
-          MusicState(bpm: 124, confidence: 1, energy: 0.5, silent: false);
-      final p = BuskPlayer(rig, song, changeRate: 1)
-        ..load(song, energyLevel: 3);
-      for (var i = 1; i <= 200; i++) {
-        if (p.onBeat(beat(i), steady)) expect(i % 32, 0);
+    test(
+        'a small wobble is ignored; a big change counts off the 4-bar '
+        'line', () {
+      final p = BuskPlayer(rig, withForm)..load(withForm);
+      final changes = play(p, [
+        (4, 0.3),
+        (1, 0.36), // a small lift on a 4-bar line: not a new part
+        (1, 0.3),
+        (4, 0.8), // a big change on bar 6 (not a 4-bar line)
+      ]);
+      expect(changes, [(6 * 4 + 1, 'verse')]);
+    });
+
+    test('when the music goes the other way, it looks ahead in the form', () {
+      final p = BuskPlayer(rig, withForm)..load(withForm, atSeconds: 1);
+      // The form says verse next, but the music falls: within the next 3
+      // parts nothing is lower than the intro, so it still takes the verse.
+      // Then the music falls again from the verse: the chorus is next in
+      // the form but goes the wrong way, so it skips ahead to the
+      // breakdown (3 parts on).
+      final changes = play(p, [
+        (8, 0.5),
+        (8, 0.3),
+        (8, 0.1),
+      ]);
+      expect(changes.map((c) => c.$2), ['verse', 'breakdown']);
+      expect(p.part, same(formParts[5]));
+    });
+
+    test('starts at the part playing when the design loads mid-song', () {
+      final p = BuskPlayer(rig, withForm);
+      // 120 BPM: a bar is 2 s. Intro 16 s, verse to 48 s, chorus to 64 s.
+      p.load(withForm, atSeconds: 50);
+      expect(p.section.name, 'chorus');
+      expect(p.part, same(formParts[2]));
+      p.load(withForm, atSeconds: 5);
+      expect(p.section.name, 'intro');
+    });
+
+    test(
+        'without a form, a rise goes to a bigger section and a fall to a '
+        'smaller one', () {
+      final p = BuskPlayer(rig, noForm)..load(noForm, energyLevel: 3);
+      expect(p.section.name, 'verse');
+      final changes = play(p, [
+        (8, 0.4),
+        (8, 0.7),
+        (8, 0.2),
+      ]);
+      expect(changes.map((c) => c.$2).toList(), hasLength(2));
+      expect(sections.firstWhere((s) => s.name == changes[0].$2).energy,
+          greaterThan(3));
+      expect(sections.firstWhere((s) => s.name == changes[1].$2).energy,
+          lessThan(sections.firstWhere((s) => s.name == changes[0].$2).energy));
+    });
+
+    test('steady music with no form still changes look each phrase', () {
+      final p = BuskPlayer(rig, noForm, changeRate: 1)
+        ..load(noForm, energyLevel: 3);
+      final changes = play(p, [(40, 0.5)]);
+      expect(changes, isNotEmpty);
+      for (final (i, _) in changes) {
+        expect(i % 16, 0); // On a 4-bar line.
       }
+      expect(changes.first.$1, 32);
     });
 
-    test('with no audio the free clock steps through every section', () {
-      final p = BuskPlayer(rig, song, changeRate: 0.5)
-        ..load(song, energyLevel: 3);
+    test('with no audio the free clock follows the form by its lengths', () {
+      final p = BuskPlayer(rig, withForm)..load(withForm);
+      final seen = <(int, String)>[];
+      for (var i = 1; i <= 4 * 40; i++) {
+        if (p.onFreeBeat(i)) seen.add((i, p.section.name));
+      }
+      expect(seen, [(32, 'verse'), (96, 'chorus'), (128, 'verse')]);
+    });
+
+    test('with no audio and no form, steps through every section', () {
+      final p = BuskPlayer(rig, noForm, changeRate: 0.5)
+        ..load(noForm, energyLevel: 3);
       final seen = [p.section.name];
       for (var i = 1; i <= 64 * 5; i++) {
         if (p.onFreeBeat(i)) seen.add(p.section.name);
       }
-      expect(seen, ['verse', 'chorus', 'build', 'drop', 'intro', 'verse']);
+      expect(seen, ['verse', 'chorus', 'drop', 'breakdown', 'intro', 'verse']);
     });
 
     test('a beat count from another clock does not block changes', () {
-      final p = BuskPlayer(rig, song, changeRate: 1)
-        ..load(song, energyLevel: 3, beat: 5000);
+      final p = BuskPlayer(rig, noForm, changeRate: 1)
+        ..load(noForm, energyLevel: 3, beat: 5000);
       var changed = false;
       for (var i = 1; i <= 64 && !changed; i++) {
         changed = p.onFreeBeat(i);
       }
       expect(changed, isTrue);
+    });
+
+    test('the form parses, survives dropped sections and round-trips', () {
+      final j = sampleDesignJson();
+      final verse = (j['sections'] as List)[0] as Map;
+      j['sections'] = [
+        {...verse, 'name': 'intro'},
+        {...verse, 'name': 'junk', 'looks': <Object>[]}, // dropped
+        {...verse, 'name': 'chorus'},
+      ];
+      j['structure'] = [
+        {'section': 0, 'bars': 8},
+        {'section': 2, 'bars': 16},
+        {'section': 1, 'bars': 4}, // points at the dropped section
+        {'section': 9, 'bars': 4}, // out of range
+      ];
+      final d = BuskDesign.fromJson(j, groupIds: rig.groupIds);
+      expect([for (final p in d.structure) d.sections[p.section].name],
+          ['intro', 'chorus']);
+      expect(d.structure[1].bars, 16);
+      final again = BuskDesign.fromJson(d.toJson(), groupIds: rig.groupIds);
+      expect(again.structure.map((p) => p.toJson()),
+          d.structure.map((p) => p.toJson()));
+      expect((BuskDesign.schema()['required'] as List), contains('structure'));
     });
   });
 

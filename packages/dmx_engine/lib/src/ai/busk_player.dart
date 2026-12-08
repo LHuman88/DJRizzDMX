@@ -57,24 +57,74 @@ class BuskPlayer {
   int? _held;
   int _sectionStartBeat = 0;
   int _lastSwitchBeat = -1 << 30;
-  int _pendingLevel = 0;
+
+  /// Where we are in the design's song form, or -1.
+  int _part = -1;
+
+  // How the music feels (loudness and bass, 0–1) bar by bar, to hear the
+  // song move from one part to the next.
+  final List<double> _barFeel = [];
+  int _bar = -1 << 30;
+  double _barSum = 0;
+  int _barBeats = 0;
+  double _songLow = double.infinity, _songHigh = double.negativeInfinity;
 
   int get sectionIndex => _held ?? _section;
   BuskSection get section => design.sections[sectionIndex];
   bool get held => _held != null;
 
-  /// Phrase length in beats used for automatic changes.
+  /// The part of the song's form playing now, or null without a form.
+  BuskPart? get part => _part >= 0 && _part < design.structure.length
+      ? design.structure[_part]
+      : null;
+
+  /// Phrase length in beats used for timed changes when there is no song
+  /// form to follow.
   int get phraseBeats => changeRate >= 0.75
       ? 32
       : changeRate >= 0.4
           ? 64
           : 128;
 
-  /// Loads a new design and starts from the section nearest [energyLevel].
-  void load(BuskDesign d, {int energyLevel = 3, int beat = 0}) {
+  /// Smallest change in feel (0–1) on a 4-bar line that counts as the
+  /// song moving to a new part; twice this counts on any bar.
+  static const changeThreshold = 0.12;
+
+  /// Loads a new design. With a song form it starts at the part playing
+  /// [atSeconds] into the song (the start if unknown); without one, at the
+  /// section nearest [energyLevel].
+  void load(
+    BuskDesign d, {
+    int energyLevel = 3,
+    int beat = 0,
+    double? atSeconds,
+    double bpm = 0,
+  }) {
     design = d;
     _held = null;
-    _section = d.sections.indexOf(d.sectionFor(energyLevel));
+    _barFeel.clear();
+    _bar = -1 << 30;
+    _barSum = 0;
+    _barBeats = 0;
+    _songLow = double.infinity;
+    _songHigh = double.negativeInfinity;
+    final st = d.structure;
+    if (st.isNotEmpty) {
+      _part = 0;
+      final tempo = bpm > 0 ? bpm : (d.bpm > 0 ? d.bpm : 0);
+      if (atSeconds != null && atSeconds > 0 && tempo > 0) {
+        var t = 0.0;
+        for (var j = 0; j < st.length; j++) {
+          t += (st[j].bars > 0 ? st[j].bars : 16) * 4 * 60 / tempo;
+          _part = j;
+          if (atSeconds < t) break;
+        }
+      }
+      _section = st[_part].section;
+    } else {
+      _part = -1;
+      _section = d.sections.indexOf(d.sectionFor(energyLevel));
+    }
     _sectionStartBeat = beat;
     _lastSwitchBeat = beat;
   }
@@ -88,84 +138,160 @@ class BuskPlayer {
 
   void release() => _held = null;
 
-  /// Moves to the next section now (the operator's Next button).
+  /// Moves to the next section now (the operator's Next button): the next
+  /// part of the song's form, or the next section.
   void next({int beat = 0}) {
     _held = null;
-    _section = (_section + 1) % design.sections.length;
-    _sectionStartBeat = beat;
-    _lastSwitchBeat = beat;
+    _switch(_choose(0, null), beat, beat);
   }
 
-  /// Call on every beat. Changes section on phrase boundaries to the one
-  /// that best matches the live energy, or on the next bar after a big
-  /// energy jump (a drop or a breakdown). When the energy stays level, it
-  /// still steps through the song's sections that fit (intro, verse,
-  /// chorus…) once a phrase has played, so the show never sits on one look.
-  /// Returns true if it changed.
+  /// Call on every beat. Listens for the song moving to a new part (a
+  /// clear change in loudness and bass, which lands on a bar line) and
+  /// switches right then, early in the new part's first bar: to the next
+  /// part of the song's form when the design has one, else to the section
+  /// that suits the new energy. If no change is heard, it moves on when
+  /// the part has run its length. Returns true if it changed.
   bool onBeat(BeatEvent beat, MusicState music) {
     if (music.silent) return false;
-    return _step(beat.index - music.downbeatOffset, music.energyLevel);
+    return _step(
+      beat.index,
+      beat.index - music.downbeatOffset,
+      (music.level.clamp(0.0, 1.0) + music.low.clamp(0.0, 1.0)) / 2,
+    );
   }
 
   /// Call on every beat of the free-running clock when there is no audio
-  /// (or it has gone quiet): steps through the sections in order, one per
-  /// phrase. Returns true if it changed.
-  bool onFreeBeat(int index) => _step(index, null);
+  /// (or it has gone quiet): follows the song's form by its bar lengths,
+  /// or steps through the sections one phrase each. Returns true if it
+  /// changed.
+  bool onFreeBeat(int index) => _step(index, index, null);
 
-  bool _step(int i, int? level) {
+  bool _step(int raw, int i, double? feel) {
     if (_held != null) return false;
-    final sections = design.sections;
-    if (sections.length < 2) return false;
+    final bar = i >= 0 ? i ~/ 4 : -((-i + 3) ~/ 4);
+    final inBar = i - bar * 4;
+    if (feel != null) {
+      if (bar != _bar) {
+        if (_barBeats > 0) _pushBar(_barSum / _barBeats);
+        _bar = bar;
+        _barSum = 0;
+        _barBeats = 0;
+      }
+      _barSum += feel;
+      _barBeats++;
+    }
+    if (design.sections.length < 2) return false;
     // Audio and the free clock count beats separately: re-base when the
     // count goes backwards, so a switch is never blocked for good.
-    if (i < _lastSwitchBeat) _lastSwitchBeat = i;
-    final sinceLast = i - _lastSwitchBeat;
-    final barStart = i % 4 == 0;
-    final phraseStart = i % phraseBeats == 0;
+    if (raw < _lastSwitchBeat) _lastSwitchBeat = raw;
+    final sinceLast = raw - _lastSwitchBeat;
+    final downbeat = raw - inBar;
 
-    void switchTo(int target) {
-      _section = target;
-      _sectionStartBeat = i;
-      _lastSwitchBeat = i;
-      _pendingLevel = 0;
-    }
-
-    // Sections that suit this energy (within a level), in song order.
-    bool fits(BuskSection s) => level == null || (s.energy - level).abs() <= 1;
-
-    if (level != null) {
-      final target = sections.indexOf(design.sectionFor(level));
-      final jump = (sections[target].energy - section.energy).abs() >= 2;
-      // A jump must last a whole bar before it counts, so one loud hit
-      // doesn't flip the look.
-      _pendingLevel = jump ? _pendingLevel + 1 : 0;
-      if (jump && barStart && _pendingLevel >= 4) {
-        switchTo(target);
-        return true;
-      }
-      // The current look doesn't suit the energy: change on the phrase.
-      if (!fits(section) && phraseStart && sinceLast >= 16) {
-        switchTo(target);
-        return true;
+    // 1. Heard: on the second beat of a bar, compare this bar so far with
+    // the four bars before it. Parts change on 4-bar lines; a very big
+    // change (a drop) counts on any bar.
+    if (feel != null && inBar == 1 && _barFeel.length >= 4 && sinceLast >= 8) {
+      final before = _barFeel.sublist(_barFeel.length - 4);
+      final ref = before.reduce((a, b) => a + b) / 4;
+      final now = _barSum / _barBeats;
+      final change = now - ref;
+      final onLine = bar % 4 == 0;
+      if (change.abs() >= changeThreshold * (onLine ? 1 : 2)) {
+        // The old part's bars shouldn't pull the new part's average.
+        _barFeel.clear();
+        return _switch(
+            _choose(change > 0 ? 1 : -1, _levelOf(now)), downbeat, raw);
       }
     }
 
-    // The look suits the energy: after a phrase, step to the next section
-    // that also fits. The bar fallback covers a phrase start that was
-    // missed when the downbeat estimate moved.
-    if (fits(section) &&
-        ((phraseStart && sinceLast >= phraseBeats) ||
-            (barStart && sinceLast >= 2 * phraseBeats))) {
-      for (var k = 1; k < sections.length; k++) {
-        final j = (_section + k) % sections.length;
-        if (fits(sections[j])) {
-          switchTo(j);
-          return true;
-        }
+    // 2. Timed: the part has run its length (plus 4 bars' grace when
+    // listening, as the audio should have said so), on a 4-bar line.
+    if (inBar == 0 && bar % 4 == 0) {
+      final p = part;
+      final beats = p != null && p.bars > 0 ? p.bars * 4 : phraseBeats;
+      final due = beats + (feel != null && p != null ? 16 : 0);
+      if (sinceLast >= due) {
+        final level =
+            feel == null || _barFeel.isEmpty ? null : _levelOf(_barFeel.last);
+        return _switch(_choose(0, level), raw, raw);
       }
     }
     return false;
   }
+
+  void _pushBar(double f) {
+    _barFeel.add(f);
+    if (_barFeel.length > 16) _barFeel.removeAt(0);
+    if (f < _songLow) _songLow = f;
+    if (f > _songHigh) _songHigh = f;
+  }
+
+  /// [feel] as a 1–5 level within this song's own range so far, or null
+  /// until the song has shown some range.
+  int? _levelOf(double feel) {
+    final range = _songHigh - _songLow;
+    if (!range.isFinite || range < changeThreshold) return null;
+    return (1 + 4 * ((feel - _songLow) / range).clamp(0.0, 1.0)).round();
+  }
+
+  bool _switch(int target, int startBeat, int raw) {
+    final changed = target != _section;
+    _section = target;
+    _sectionStartBeat = startBeat;
+    _lastSwitchBeat = raw;
+    return changed;
+  }
+
+  /// The section to move to. [dir] is how the music moved: 1 up, -1 down,
+  /// 0 unknown (timed). [level] is the new energy within this song, if
+  /// known.
+  int _choose(int dir, int? level) {
+    final sections = design.sections;
+    final st = design.structure;
+    final cur = sections[_section].energy;
+    if (st.isNotEmpty) {
+      // Next part of the song's form. If the music clearly went the other
+      // way (Claude's lengths or order are off), look a few parts ahead for
+      // one that matches.
+      var next = (_part + 1) % st.length;
+      if (dir != 0 &&
+          !_movesWith(sections[st[next].section].energy, cur, dir)) {
+        for (var k = 1; k <= 3; k++) {
+          final j = (_part + 1 + k) % st.length;
+          if (_movesWith(sections[st[j].section].energy, cur, dir)) {
+            next = j;
+            break;
+          }
+        }
+      }
+      _part = next;
+      return st[next].section;
+    }
+    if (dir != 0) {
+      // No form: the section in that direction nearest the new level.
+      int? best;
+      for (var j = 0; j < sections.length; j++) {
+        if (!_movesWith(sections[j].energy, cur, dir)) continue;
+        final want = level ?? cur + dir;
+        if (best == null ||
+            (sections[j].energy - want).abs() <
+                (sections[best].energy - want).abs()) {
+          best = j;
+        }
+      }
+      if (best != null) return best;
+    }
+    // Timed, or nothing in that direction: the next section in order
+    // that suits the energy (within a level).
+    for (var k = 1; k < sections.length; k++) {
+      final j = (_section + k) % sections.length;
+      if (level == null || (sections[j].energy - level).abs() <= 1) return j;
+    }
+    return _section;
+  }
+
+  static bool _movesWith(int energy, int cur, int dir) =>
+      dir > 0 ? energy > cur : energy < cur;
 
   /// Renders every fixture in the rig's groups. [beats] is the continuous
   /// beat position (music.beatPosition, or a free-running clock when there

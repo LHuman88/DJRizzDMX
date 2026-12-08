@@ -122,7 +122,12 @@ class AiBuskController extends ChangeNotifier {
     final song = music.nowPlaying;
     final d = song == null ? _fallback(null) : await _designFor(song);
     player = BuskPlayer(busRig!, d, changeRate: biases.changeRate)
-      ..load(d, energyLevel: music.state.silent ? 3 : music.state.energyLevel);
+      ..load(
+        d,
+        energyLevel: music.state.silent ? 3 : music.state.energyLevel,
+        atSeconds: _songSeconds(song),
+        bpm: music.isLocked ? music.bpm : 0,
+      );
     design = d;
     designTrack = song;
     status = song == null ? 'Playing the built-in looks' : 'Playing: $song';
@@ -334,6 +339,15 @@ class AiBuskController extends ChangeNotifier {
     );
   }
 
+  /// How far into [song] we are, from the latest now-playing poll, so a
+  /// design that loads mid-song starts at the right part of its form.
+  double? _songSeconds(NowPlaying? song) {
+    final np = music.nowPlaying;
+    if (song == null || np == null || !np.sameTrack(song)) return null;
+    final p = np.position;
+    return p == null ? null : p.inMilliseconds / 1000;
+  }
+
   void _apply(BuskDesign d, NowPlaying? song) {
     design = d;
     designTrack = song;
@@ -341,6 +355,8 @@ class AiBuskController extends ChangeNotifier {
       d,
       energyLevel: music.state.silent ? 3 : music.state.energyLevel,
       beat: music.state.beatCount,
+      atSeconds: _songSeconds(song),
+      bpm: music.isLocked ? music.bpm : 0,
     );
     if (d.summary.isNotEmpty && d.source != 'fallback') {
       _recent.add(d.summary);
