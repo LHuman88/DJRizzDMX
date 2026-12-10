@@ -259,14 +259,45 @@ class MusicController extends ChangeNotifier {
         settings.spotifyRefreshToken.isNotEmpty) {
       _makeSpotify();
     }
-    _pollSong();
-    // Every 4 s, and every second near a song's end, so the next song
-    // (which starts early with a crossfade) is caught within a second.
+    _pollSong(force: true);
+    // Windows is asked every 2 s, and every second near a song's end, so
+    // the next song (which starts early with a crossfade) is caught within
+    // a second. Spotify is asked far less often: see [_spotifyDue].
     var tick = 0;
     _songTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       tick++;
-      if (tick % 4 == 0 || nearSongEnd) _pollSong();
+      if (tick.isEven || nearSongEnd) _pollSong();
     });
+  }
+
+  static String _limitedText(DateTime until, bool windows) =>
+      '${SpotifyRateLimited(until).message}. '
+      '${windows ? 'The song comes from Windows until then.' : 'Now playing comes back then.'}';
+
+  /// Spotify's last answer, and when it was asked.
+  NowPlaying? _lastSpotify;
+  DateTime? _spotifyAskedAt;
+
+  /// Spotify limits each app to a number of calls in a rolling 30 s window
+  /// and answers 429 past it. A poll reads the song (and, for a new song,
+  /// the queue), so it is asked every 10 s; 5 s after Windows shows a
+  /// different song; every 2 s near a song's end when Windows can't see
+  /// the song (iPad, or another device playing).
+  bool _spotifyDue(DateTime now, NowPlaying? fromSystem) {
+    final at = _spotifyAskedAt;
+    if (at == null) return true;
+    final gap = now.difference(at);
+    if (gap >= const Duration(seconds: 10)) return true;
+    final last = _lastSpotify;
+    if (fromSystem != null &&
+        last != null &&
+        !_sameSong(fromSystem, last) &&
+        gap >= const Duration(seconds: 5)) {
+      return true;
+    }
+    return fromSystem == null &&
+        nearSongEnd &&
+        gap >= const Duration(seconds: 2);
   }
 
   void _makeSpotify() {
@@ -290,29 +321,46 @@ class MusicController extends ChangeNotifier {
   bool _polling = false;
 
   @visibleForTesting
-  Future<void> pollSongForTest() => _pollSong();
+  Future<void> pollSongForTest() => _pollSong(force: true);
 
-  Future<void> _pollSong() async {
+  Future<void> _pollSong({bool force = false}) async {
     if (_polling) return;
     _polling = true;
     try {
       NowPlaying? fromSpotify;
-      NowPlaying? fromSystem;
+      final fromSystem = await system.get();
       final sp = spotify;
-      if (sp != null && sp.signedIn) {
+      final now = DateTime.now();
+      if (sp != null && sp.signedIn && sp.limited) {
+        // Spotify asked the app to wait. The song comes from Windows; the
+        // up next already known for it stays (below).
+        _lastSpotify = null;
+        songError = _limitedText(sp.limitedUntil!, fromSystem != null);
+      } else if (sp != null &&
+          sp.signedIn &&
+          !force &&
+          !_spotifyDue(now, fromSystem)) {
+        fromSpotify = _lastSpotify;
+      } else if (sp != null && sp.signedIn) {
+        _spotifyAskedAt = now;
         try {
           fromSpotify = await sp.nowPlaying();
+          _lastSpotify = fromSpotify;
           songError = null;
+        } on SpotifyRateLimited catch (e) {
+          _lastSpotify = null;
+          songError = _limitedText(e.until, fromSystem != null);
         } on SpotifyException catch (e) {
+          _lastSpotify = null;
           songError = e.message.startsWith('Spotify sign-in failed')
               ? 'Spotify refused the saved sign-in (${e.message}). '
                     'Reconnect Spotify in Settings.'
               : e.message;
         } catch (e) {
+          _lastSpotify = null;
           songError = 'Spotify: $e';
         }
       }
-      fromSystem = await system.get();
       // Spotify knows the playlist and queue; Windows works with no
       // sign-in and with any player. Use both when they agree.
       NowPlaying? song;
@@ -476,8 +524,10 @@ class MusicController extends ChangeNotifier {
       await settings.update((s) => s.spotifyRefreshToken = tokens.refreshToken);
       _makeSpotify();
       spotify!.tokens = tokens;
+      _lastSpotify = null;
+      _spotifyAskedAt = null;
       songError = null;
-      unawaited(_pollSong());
+      unawaited(_pollSong(force: true));
     } on TimeoutException {
       throw const SpotifyException('Spotify sign-in timed out');
     } finally {

@@ -64,6 +64,7 @@ class SpotifyClient {
     this.tokens,
     HttpTransport? transport,
     this.onTokens,
+    this.queueEvery = const Duration(seconds: 30),
   }) : _http = transport ?? ioTransport;
 
   static const scopes = [
@@ -80,7 +81,40 @@ class SpotifyClient {
   /// Called whenever tokens change, so the app can save the refresh token.
   final void Function(SpotifyTokens tokens)? onTokens;
 
-  final Map<String, String> _contextNames = {};
+  final Map<String, String?> _contextNames = {};
+
+  /// How long the up next list for one song is reused before the queue is
+  /// read again. A new song always reads it at once. Spotify limits how
+  /// many calls an app makes in a rolling 30 s window, so now playing
+  /// reads only what it needs.
+  final Duration queueEvery;
+
+  ({String track, int n, DateTime at, List<TrackRef> next})? _upNext;
+
+  /// Set when Spotify answers 429 (too many requests): no call is made
+  /// before this time. Calling anyway only makes Spotify wait longer.
+  DateTime? limitedUntil;
+  int _strikes = 0;
+
+  /// True while Spotify has asked the app to wait.
+  bool get limited =>
+      limitedUntil != null && DateTime.now().isBefore(limitedUntil!);
+
+  void _checkLimit() {
+    if (limited) throw SpotifyRateLimited(limitedUntil!);
+  }
+
+  /// Notes a 429: waits as long as Retry-After says, or 30 s, then twice as
+  /// long each time after that (at most 10 minutes) when it doesn't say.
+  SpotifyRateLimited _limitedBy(HttpResult res) {
+    _strikes++;
+    final secs = int.tryParse((res.headers['retry-after'] ?? '').trim());
+    final wait = secs != null && secs >= 0
+        ? Duration(seconds: secs + 1)
+        : Duration(seconds: min(600, 30 << min(_strikes - 1, 5)));
+    limitedUntil = DateTime.now().add(wait);
+    return SpotifyRateLimited(limitedUntil!);
+  }
 
   /// Track lists of albums and own playlists, by context URI, for when the
   /// queue comes back empty.
@@ -132,6 +166,7 @@ class SpotifyClient {
       });
 
   Future<SpotifyTokens> _token(Map<String, String> form) async {
+    _checkLimit();
     final res = await _http(
       'POST',
       Uri.https('accounts.spotify.com', '/api/token'),
@@ -142,6 +177,7 @@ class SpotifyClient {
           .join('&'),
       timeout: const Duration(seconds: 15),
     );
+    if (res.status == 429) throw _limitedBy(res);
     if (!res.ok) {
       throw SpotifyException(
           'Spotify sign-in failed (${res.status})', res.body);
@@ -165,6 +201,7 @@ class SpotifyClient {
   Future<HttpResult> _get(String path, [Map<String, String>? query]) async {
     var t = tokens;
     if (t == null) throw const SpotifyException('Not signed in to Spotify');
+    _checkLimit();
     if (t.expired) t = await refresh();
     var res = await _http(
       'GET',
@@ -181,6 +218,8 @@ class SpotifyClient {
         timeout: const Duration(seconds: 10),
       );
     }
+    if (res.status == 429) throw _limitedBy(res);
+    _strikes = 0;
     return res;
   }
 
@@ -205,37 +244,20 @@ class SpotifyClient {
     if (context != null) contextName = await _contextName(context, item);
 
     var next = <TrackRef>[];
-    if (upNext > 0) {
-      final q = await _get('/me/player/queue');
-      if (q.ok && q.body.isNotEmpty) {
-        final qj = q.json as Map;
-        // Two separate calls: if the song changed in between, this queue
-        // starts after a different song. Skip it; the next poll is fresh.
-        final qNow = qj['currently_playing'] as Map?;
-        final sameSong = qNow == null ||
-            qNow['uri'] == null ||
-            item['uri'] == null ||
-            qNow['uri'] == item['uri'];
-        if (sameSong) {
-          final items = [
-            for (final i in (qj['queue'] as List? ?? const []))
-              if (i is Map && i['type'] != 'episode') i,
-          ];
-          // Spotify sometimes lists the playing song at the front of its
-          // own queue (often several times); that is not what's next.
-          while (items.isNotEmpty &&
-              items.first['uri'] != null &&
-              items.first['uri'] == item['uri']) {
-            items.removeAt(0);
-          }
-          next = [for (final i in items.take(upNext)) _ref(i)];
-        }
-      }
-      // Spotify can report an empty queue for playback that was already
-      // running (for example resumed from the last session) until the
-      // next song starts. Fall back to the album or playlist order.
-      if (next.isEmpty && context != null) {
-        next = await _nextInContext(context, item, upNext);
+    final uri = item['uri'] as String?;
+    final cached = _upNext;
+    if (upNext > 0 &&
+        cached != null &&
+        uri != null &&
+        cached.track == uri &&
+        cached.n >= upNext &&
+        DateTime.now().difference(cached.at) < queueEvery) {
+      next = cached.next.take(upNext).toList();
+    } else if (upNext > 0) {
+      try {
+        next = await _readUpNext(item, context, upNext);
+      } on SpotifyRateLimited {
+        // The song is known; up next waits for Spotify.
       }
     }
     return NowPlaying(
@@ -255,6 +277,52 @@ class SpotifyClient {
       spotifyUri: item['uri'] as String?,
       positionAt: positionAt,
     );
+  }
+
+  /// The next songs from the queue, or from the album or playlist when the
+  /// queue is empty. Kept for [queueEvery] when Spotify gave a clean answer.
+  Future<List<TrackRef>> _readUpNext(Map item, Map? context, int upNext) async {
+    var next = <TrackRef>[];
+    // A failed queue call is kept too (asking again each poll is what
+    // runs into Spotify's limit); a queue for another song is not.
+    var clean = true;
+    final q = await _get('/me/player/queue');
+    if (q.ok && q.body.isNotEmpty) {
+      final qj = q.json as Map;
+      // Two separate calls: if the song changed in between, this queue
+      // starts after a different song. Skip it; the next poll is fresh.
+      final qNow = qj['currently_playing'] as Map?;
+      final sameSong = qNow == null ||
+          qNow['uri'] == null ||
+          item['uri'] == null ||
+          qNow['uri'] == item['uri'];
+      clean = sameSong;
+      if (sameSong) {
+        final items = [
+          for (final i in (qj['queue'] as List? ?? const []))
+            if (i is Map && i['type'] != 'episode') i,
+        ];
+        // Spotify sometimes lists the playing song at the front of its
+        // own queue (often several times); that is not what's next.
+        while (items.isNotEmpty &&
+            items.first['uri'] != null &&
+            items.first['uri'] == item['uri']) {
+          items.removeAt(0);
+        }
+        next = [for (final i in items.take(upNext)) _ref(i)];
+      }
+    }
+    // Spotify can report an empty queue for playback that was already
+    // running (for example resumed from the last session) until the
+    // next song starts. Fall back to the album or playlist order.
+    if (next.isEmpty && context != null) {
+      next = await _nextInContext(context, item, upNext);
+    }
+    final uri = item['uri'] as String?;
+    if (clean && uri != null) {
+      _upNext = (track: uri, n: upNext, at: DateTime.now(), next: next);
+    }
+    return next;
   }
 
   TrackRef _ref(Map item) => _track(item);
@@ -381,7 +449,9 @@ class SpotifyClient {
       default:
         name = null;
     }
-    if (name != null) _contextNames[uri] = name;
+    // Kept even when Spotify won't say (a playlist the user doesn't own
+    // can answer 403), so it isn't asked again on every poll.
+    _contextNames[uri] = name;
     return name;
   }
 }
@@ -393,4 +463,22 @@ class SpotifyException implements Exception {
 
   @override
   String toString() => message;
+}
+
+/// Spotify answered 429: the app made too many calls. Nothing is sent
+/// before [until].
+class SpotifyRateLimited extends SpotifyException {
+  SpotifyRateLimited(this.until)
+      : super('Spotify is limiting requests until ${clock(until)}');
+
+  final DateTime until;
+
+  /// A local time like 9:41 PM.
+  static String clock(DateTime t) {
+    final l = t.toLocal();
+    final h = l.hour % 12 == 0 ? 12 : l.hour % 12;
+    final m = l.minute.toString().padLeft(2, '0');
+    final s = l.second.toString().padLeft(2, '0');
+    return '$h:$m:$s ${l.hour < 12 ? 'AM' : 'PM'}';
+  }
 }

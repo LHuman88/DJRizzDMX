@@ -140,6 +140,7 @@ void main() {
     final c = SpotifyClient(
       clientId: 'abc',
       transport: fake,
+      queueEvery: Duration.zero,
       tokens: SpotifyTokens(
           accessToken: 'a',
           refreshToken: 'r',
@@ -166,6 +167,7 @@ void main() {
     SpotifyClient client(Map<String, Object> routes, List<String> calls) =>
         SpotifyClient(
           clientId: 'abc',
+          queueEvery: Duration.zero,
           tokens: SpotifyTokens(
               accessToken: 'a',
               refreshToken: 'r',
@@ -288,5 +290,123 @@ void main() {
     // Done: the next one asks again.
     await c.refresh();
     expect(tokenCalls, 2);
+  });
+
+  group('Spotify rate limit', () {
+    Map t(String name, String uri) => {
+          'type': 'track',
+          'name': name,
+          'uri': uri,
+          'artists': [
+            {'name': 'A'},
+          ],
+        };
+    SpotifyTokens tokens() => SpotifyTokens(
+        accessToken: 'a',
+        refreshToken: 'r',
+        expiresAt: DateTime.now().add(const Duration(hours: 1)));
+
+    test('the queue and a refused playlist name are read once per song',
+        () async {
+      final calls = <String>[];
+      var playing = 'u:1';
+      final c = SpotifyClient(
+        clientId: 'abc',
+        tokens: tokens(),
+        transport: (method, url,
+            {headers = const {},
+            body,
+            timeout = const Duration(seconds: 30)}) async {
+          calls.add(url.path);
+          switch (url.path) {
+            case '/v1/me/player/currently-playing':
+              return HttpResult(
+                  200,
+                  jsonEncode({
+                    'item': t('Song $playing', playing),
+                    'context': {
+                      'type': 'playlist',
+                      'uri': 'spotify:playlist:theirs',
+                    },
+                  }));
+            case '/v1/me/player/queue':
+              return HttpResult(
+                  200,
+                  jsonEncode({
+                    'currently_playing': t('Song $playing', playing),
+                    'queue': [t('Next', 'u:9')],
+                  }));
+          }
+          return const HttpResult(403, ''); // not the user's playlist
+        },
+      );
+      for (var i = 0; i < 5; i++) {
+        final np = (await c.nowPlaying())!;
+        expect(np.upNext.single.title, 'Next');
+      }
+      expect(calls.where((p) => p.endsWith('/queue')).length, 1);
+      expect(calls.where((p) => p == '/v1/playlists/theirs').length, 1);
+
+      // A new song reads the queue at once.
+      playing = 'u:2';
+      await c.nowPlaying();
+      expect(calls.where((p) => p.endsWith('/queue')).length, 2);
+    });
+
+    test('429 waits for Retry-After and sends nothing until then', () async {
+      final calls = <String>[];
+      var limit = true;
+      final c = SpotifyClient(
+        clientId: 'abc',
+        tokens: tokens(),
+        transport: (method, url,
+            {headers = const {},
+            body,
+            timeout = const Duration(seconds: 30)}) async {
+          calls.add(url.path);
+          if (limit) {
+            return const HttpResult(429, '', {'retry-after': '120'});
+          }
+          return HttpResult(200, jsonEncode({'item': t('One', 'u:1')}));
+        },
+      );
+      await expectLater(c.nowPlaying(), throwsA(isA<SpotifyRateLimited>()));
+      expect(c.limited, isTrue);
+      final wait = c.limitedUntil!.difference(DateTime.now()).inSeconds;
+      expect(wait, inInclusiveRange(115, 121));
+
+      limit = false;
+      calls.clear();
+      await expectLater(c.nowPlaying(), throwsA(isA<SpotifyRateLimited>()));
+      await expectLater(
+          c.playlistTracks('pl'), throwsA(isA<SpotifyRateLimited>()));
+      expect(calls, isEmpty);
+      expect('${SpotifyRateLimited(c.limitedUntil!)}', contains('limiting'));
+
+      // Once the time has passed, calls go through again.
+      c.limitedUntil = DateTime.now().subtract(const Duration(seconds: 1));
+      expect((await c.nowPlaying(upNext: 0))!.title, 'One');
+    });
+
+    test('429 with no Retry-After backs off longer each time', () async {
+      final c = SpotifyClient(
+        clientId: 'abc',
+        tokens: tokens(),
+        transport: (method, url,
+                {headers = const {},
+                body,
+                timeout = const Duration(seconds: 30)}) async =>
+            const HttpResult(429, ''),
+      );
+      final waits = <int>[];
+      for (var i = 0; i < 3; i++) {
+        c.limitedUntil = null;
+        await expectLater(c.nowPlaying(), throwsA(isA<SpotifyRateLimited>()));
+        waits.add(c.limitedUntil!.difference(DateTime.now()).inSeconds);
+      }
+      expect(waits[0], inInclusiveRange(28, 30));
+      expect(waits[1], inInclusiveRange(58, 60));
+      expect(waits[2], inInclusiveRange(118, 120));
+    });
   });
 }
