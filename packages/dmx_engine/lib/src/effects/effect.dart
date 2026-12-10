@@ -36,8 +36,26 @@ enum Waveform {
   random,
 }
 
-/// Movement shapes for position effects.
-enum MotionShape { circle, figure8, panSweep, tiltSweep }
+/// Movement shapes for position effects. [path] follows
+/// [EffectSpec.path], a custom shape made of points.
+enum MotionShape { circle, figure8, panSweep, tiltSweep, path }
+
+/// One point of a custom movement path: pan and tilt offsets from the
+/// centre, each −0.5 to 0.5 of the effect's full swing.
+class PathPoint {
+  const PathPoint(this.pan, this.tilt);
+  final double pan;
+  final double tilt;
+
+  List<double> toJson() => [pan, tilt];
+
+  @override
+  bool operator ==(Object other) =>
+      other is PathPoint && other.pan == pan && other.tilt == tilt;
+
+  @override
+  int get hashCode => Object.hash(pan, tilt);
+}
 
 /// How the members of a group are ordered before phase is spread over them.
 enum EffectOrder {
@@ -96,9 +114,14 @@ class EffectSpec {
     this.width,
     this.order = EffectOrder.forward,
     this.seed = 0,
+    this.path = const [],
   });
 
   final EffectAttribute attribute;
+
+  /// Points of a custom movement for [MotionShape.path], visited in order
+  /// over one cycle and back to the first, straight lines between them.
+  final List<PathPoint> path;
 
   /// Level shape for [EffectAttribute.intensity]. Sweeps use it for their
   /// travel too (sine is smooth, triangle is constant speed).
@@ -189,6 +212,7 @@ class EffectSpec {
     double? Function()? width,
     EffectOrder? order,
     int? seed,
+    List<PathPoint>? path,
   }) =>
       EffectSpec(
         attribute: attribute ?? this.attribute,
@@ -209,6 +233,7 @@ class EffectSpec {
         width: width == null ? this.width : width(),
         order: order ?? this.order,
         seed: seed ?? this.seed,
+        path: path ?? this.path,
       );
 
   Map<String, dynamic> toJson() => {
@@ -224,6 +249,8 @@ class EffectSpec {
           'waveform': waveform.name,
           'panSizeDeg': panSizeDeg,
           'tiltSizeDeg': tiltSizeDeg,
+          if (shape == MotionShape.path && path.isNotEmpty)
+            'path': [for (final p in path) p.toJson()],
         },
         if (attribute == EffectAttribute.color) ...{
           if (palette.isNotEmpty)
@@ -302,6 +329,14 @@ class EffectSpec {
       width: json['width'] == null ? null : num_('width', 0.5, 0.01, 1),
       order: pick(EffectOrder.values, 'order', EffectOrder.forward),
       seed: int_('seed', 0, 0, 1 << 30),
+      path: [
+        for (final p in (json['path'] as List? ?? const []).take(64))
+          if (p is List && p.length >= 2 && p[0] is num && p[1] is num)
+            PathPoint(
+              (p[0] as num).toDouble().clamp(-0.5, 0.5),
+              (p[1] as num).toDouble().clamp(-0.5, 0.5),
+            ),
+      ],
     );
   }
 
@@ -394,7 +429,8 @@ abstract final class EffectMath {
   /// Pan and tilt offsets (each −0.5 to 0.5 of the full swing) of [shape]
   /// at [phase].
   static ({double pan, double tilt}) shape(
-      MotionShape shape, Waveform waveform, double phase) {
+      MotionShape shape, Waveform waveform, double phase,
+      [List<PathPoint> path = const []]) {
     final a = 2 * math.pi * _wrap(phase);
     double sweep() =>
         wave(waveform == Waveform.random ? Waveform.sine : waveform, phase) -
@@ -407,7 +443,26 @@ abstract final class EffectMath {
         ),
       MotionShape.panSweep => (pan: sweep(), tilt: 0.0),
       MotionShape.tiltSweep => (pan: 0.0, tilt: sweep()),
+      MotionShape.path => _path(path, phase),
     };
+  }
+
+  /// Position along a closed path of [points] at [phase], at constant
+  /// speed per segment.
+  static ({double pan, double tilt}) _path(
+      List<PathPoint> points, double phase) {
+    if (points.isEmpty) return (pan: 0.0, tilt: 0.0);
+    if (points.length == 1) {
+      return (pan: points.first.pan, tilt: points.first.tilt);
+    }
+    final x = _wrap(phase) * points.length;
+    final i = x.floor() % points.length;
+    final a = points[i], b = points[(i + 1) % points.length];
+    final t = x - x.floor();
+    return (
+      pan: a.pan + (b.pan - a.pan) * t,
+      tilt: a.tilt + (b.tilt - a.tilt) * t
+    );
   }
 
   /// Colour at [phase] through [colors].

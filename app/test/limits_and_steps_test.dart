@@ -52,13 +52,13 @@ void main() {
     expect(rig.master, closeTo(0.49, 1e-9));
   });
 
-  testWidgets('pan and tilt limits from the patch page', (tester) async {
+  testWidgets('pan and tilt limits from the control page', (tester) async {
     final fake = await pumpApp(tester);
     final rig = rigOf(tester);
-    await tester.tap(find.byKey(const Key('nav:Patch')));
+    await tester.tap(find.byKey(const Key('nav:Control')));
     await tester.pumpAndSettle();
 
-    // The limits editor folds away to keep patch rows short.
+    // The limits editor folds away above the controls.
     await tester.tap(find.byKey(const Key('limits-open:focus-1')));
     await tester.pumpAndSettle();
     final toggle = find.byKey(const Key('limits:focus-1'));
@@ -121,9 +121,9 @@ void main() {
     var now = Duration.zero;
     rig.sweepElapsed = () => now;
     rig.setPanTilt('focus-1', 0.3, 0.6);
-    await tester.tap(find.byKey(const Key('nav:Patch')));
+    await tester.tap(find.byKey(const Key('nav:Control')));
     await tester.pumpAndSettle();
-    // The limits editor folds away to keep patch rows short.
+    // The limits editor folds away above the controls.
     await tester.tap(find.byKey(const Key('limits-open:focus-1')));
     await tester.pumpAndSettle();
     final toggle = find.byKey(const Key('limits:focus-1'));
@@ -171,7 +171,9 @@ void main() {
 
     // The programmer was never touched, and stopping puts the head back.
     expect(rig.manual('focus-1').pan, 0.3);
-    await tester.tap(find.byKey(const Key('limits:focus-1:pan:sweep')));
+    await tester.ensureVisible(sweep);
+    await tester.pump();
+    await tester.tap(sweep);
     await tester.pump();
     expect(rig.sweep, isNull);
     await refresh(tester, fake);
@@ -184,9 +186,9 @@ void main() {
   ) async {
     await pumpApp(tester);
     final rig = rigOf(tester);
-    await tester.tap(find.byKey(const Key('nav:Patch')));
+    await tester.tap(find.byKey(const Key('nav:Control')));
     await tester.pumpAndSettle();
-    // The limits editor folds away to keep patch rows short.
+    // The limits editor folds away above the controls.
     await tester.tap(find.byKey(const Key('limits-open:focus-1')));
     await tester.pumpAndSettle();
     final toggle = find.byKey(const Key('limits:focus-1'));
@@ -195,11 +197,11 @@ void main() {
     await tester.pumpAndSettle();
     rig.startSweep('focus-1', SweepAxis.tilt);
     await tester.pump();
-    await tester.tap(find.byKey(const Key('nav:Control')));
+    await tester.tap(find.byKey(const Key('nav:Patch')));
     await tester.pumpAndSettle();
     expect(rig.sweep, isNull);
 
-    await tester.tap(find.byKey(const Key('nav:Patch')));
+    await tester.tap(find.byKey(const Key('nav:Control')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('limits-open:focus-1')));
     await tester.pumpAndSettle();

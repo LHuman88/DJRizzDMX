@@ -2,329 +2,240 @@ import 'dart:math' as math;
 
 import 'focus_optics.dart';
 
-/// One calibration measurement: with the beam [distance] metres to the
-/// surface, zoom and optical elements as in [optics], the image was sharp at
-/// focus [focus] (0–1 of the focus channel).
-class FocusPoint {
-  const FocusPoint({
-    required this.distance,
-    required this.optics,
-    required this.focus,
-    this.label = '',
-    this.at,
-  });
+/// One row of a focus calibration table: with the open beam [distance]
+/// metres from the surface, the image is sharp at focus [focus] (0–1 of the
+/// focus channel).
+class FocusRow {
+  const FocusRow({required this.distance, required this.focus});
 
   /// Throw distance in metres, pivot to where the beam lands.
   final double distance;
-  final OpticalState optics;
   final double focus;
 
-  /// Where it was taken, e.g. `Floor center` (for the user only).
-  final String label;
-  final DateTime? at;
-
-  Map<String, dynamic> toJson() => {
-        'distance': distance,
-        ...optics.toJson(),
-        'focus': focus,
-        if (label.isNotEmpty) 'label': label,
-        if (at != null) 'at': at!.toUtc().toIso8601String(),
-      };
-
-  factory FocusPoint.fromJson(Map json) => FocusPoint(
-        distance: (json['distance'] as num).toDouble(),
-        optics: OpticalState.fromJson(json),
-        focus: (json['focus'] as num).toDouble(),
-        label: json['label'] as String? ?? '',
-        at: json['at'] == null ? null : DateTime.parse(json['at'] as String),
+  FocusRow copyWith({double? distance, double? focus}) => FocusRow(
+        distance: distance ?? this.distance,
+        focus: focus ?? this.focus,
       );
+
+  Map<String, dynamic> toJson() => {'distance': distance, 'focus': focus};
+
+  factory FocusRow.fromJson(Map json) => FocusRow(
+        distance: (json['distance'] as num).toDouble(),
+        focus: (json['focus'] as num).toDouble().clamp(0.0, 1.0),
+      );
+
+  @override
+  bool operator ==(Object other) =>
+      other is FocusRow && other.distance == distance && other.focus == focus;
+
+  @override
+  int get hashCode => Object.hash(distance, focus);
 }
 
-/// A fixture's focus as a function of throw distance, zoom and what is in
-/// the beam, fitted from [FocusPoint]s.
+/// Which open-beam table a row belongs to: zoom at its narrow end or its
+/// wide end. A fixture without zoom only uses [narrow].
+enum FocusZoom { narrow, wide }
+
+/// A fixture's focus calibration, entered by hand as tables:
 ///
-/// The lens of a projector has to move by roughly f²/d to stay sharp at
-/// throw distance d, so focus is modelled as a straight line in 1/d. Zoom
-/// moves the sharp point too, so the line can tilt and shift with zoom. Each
-/// gobo wheel, prism and frost sits at its own place in the optics, so each
-/// adds its own correction (an offset, and a slope once it has been
-/// measured at two distances).
+/// * Open beam (no gobo, no prism) at zoom narrow: any number of rows of
+///   throw distance and the focus that is sharp there.
+/// * The same at zoom wide, for fixtures that zoom.
+/// * A simple offset per gobo wheel and per prism, added to the open-beam
+///   focus whenever that element is in the beam.
 ///
-/// The model only uses what the points can support: one point gives a
-/// fixed focus, two at different throws give the distance line, two at
-/// different zooms add zoom, and so on. Because it is in metres, not in
-/// pan/tilt, a calibration carries to every venue: the app works out the
-/// throw from the venue and the aim, then asks the model.
+/// Frost is not modelled: a frosted beam is soft anyway.
+///
+/// Between rows focus is interpolated in 1/distance (a projector lens has
+/// to move by roughly f²/d to stay sharp at throw d, so focus is close to a
+/// straight line in 1/d), and beyond the first or last row the end segment
+/// carries on. One row is a fixed focus. Between the two zoom tables focus
+/// follows the zoom channel in proportion. Because it is in metres, not in
+/// pan/tilt, a table carries to every venue: the app works out the throw
+/// from the venue and the aim, then reads the table.
 class FocusModel {
-  FocusModel({required this.profileKey, List<FocusPoint> points = const []})
-      : points = List.unmodifiable(points);
+  FocusModel({
+    required this.profileKey,
+    List<FocusRow> narrow = const [],
+    List<FocusRow> wide = const [],
+    Map<String, double> offsets = const {},
+  })  : narrow = List.unmodifiable(_sorted(narrow)),
+        wide = List.unmodifiable(_sorted(wide)),
+        offsets = Map.unmodifiable(offsets);
 
-  /// The fixture profile it was measured on. A model never applies to
-  /// another model of light.
+  /// The fixture profile it was made for. A table never applies to another
+  /// model of light.
   final String profileKey;
-  final List<FocusPoint> points;
 
-  bool get isEmpty => points.isEmpty;
+  /// Open beam, zoom narrow (or the only table without zoom), nearest
+  /// throw first.
+  final List<FocusRow> narrow;
 
-  /// Points needed before auto focus uses the model.
-  static const minPoints = 2;
+  /// Open beam, zoom wide, nearest throw first.
+  final List<FocusRow> wide;
 
-  /// True once the model has [minPoints] points.
-  bool get isReady => points.length >= minPoints;
+  /// Focus offset (−1 to 1 of the channel) per optical element id, e.g.
+  /// `gobo:Static Gobo Wheel` or `prism:Prism 1:1`.
+  final Map<String, double> offsets;
 
-  /// Shortest throw the model takes; closer targets use this.
-  static const minDistance = 0.5;
+  /// Shortest throw used; closer targets use this.
+  static const minDistance = 0.3;
 
-  /// Two points closer than this in 1/d (1/m) count as the same throw.
-  static const _sameThrow = 0.01;
+  bool get isEmpty => narrow.isEmpty && wide.isEmpty && offsets.isEmpty;
 
-  late final _Fit? _fit = _Fit.of(points);
+  /// True once there is at least one open-beam row, so auto focus can run.
+  bool get isReady => narrow.isNotEmpty || wide.isNotEmpty;
+
+  /// Every row in both tables.
+  int get rowCount => narrow.length + wide.length;
+
+  List<FocusRow> rows(FocusZoom z) => z == FocusZoom.narrow ? narrow : wide;
 
   /// The focus (0–1) that should be sharp at [distance] metres with
-  /// [optics], or null with no points.
-  double? predict(double distance, OpticalState optics) {
-    final fit = _fit;
-    if (fit == null) return null;
-    return fit
-        .predict(1 / math.max(distance, minDistance), optics)
-        .clamp(0.0, 1.0);
-  }
-
-  /// Elements in [optics] the points never had, so their correction is
-  /// unknown and the prediction may be off.
-  Set<String> unmeasured(OpticalState optics) {
-    final seen = {
-      for (final p in points)
-        for (final e in p.optics.elements.entries)
-          if (e.value > 0.05) e.key
-    };
-    return {
-      for (final e in optics.elements.entries)
-        if (e.value > 0.05 && !seen.contains(e.key)) e.key
-    };
-  }
-
-  /// Root-mean-square error of the fit over its own points, 0–1 of the
-  /// focus channel (×255 for DMX steps). Zero with too few points to tell.
-  double get rmsError {
-    final fit = _fit;
-    if (fit == null || points.length < 2) return 0;
-    var sum = 0.0;
-    for (final p in points) {
-      final e = fit.predict(1 / math.max(p.distance, minDistance), p.optics) -
-          p.focus;
-      sum += e * e;
+  /// [optics], or null with no rows. [narrowEnd] is the end of the zoom
+  /// channel (0 or 1) that is narrow, from [FocusOptics.narrowZoom].
+  double? predict(double distance, OpticalState optics,
+      {double narrowEnd = 0}) {
+    final a = _curve(narrow, distance);
+    final b = _curve(wide, distance);
+    double? base;
+    if (a != null && b != null) {
+      final t = narrowEnd >= 0.5 ? 1 - optics.zoom : optics.zoom;
+      base = a + (b - a) * t.clamp(0.0, 1.0);
+    } else {
+      base = a ?? b;
     }
-    return math.sqrt(sum / points.length);
+    if (base == null) return null;
+    var out = base;
+    for (final e in optics.elements.entries) {
+      if (e.value <= 0.05) continue;
+      final o = offsets[e.key];
+      if (o != null) out += o * e.value.clamp(0.0, 1.0);
+    }
+    return out.clamp(0.0, 1.0);
   }
 
-  /// What the model can do so far, in words.
-  List<String> get coverage {
-    final fit = _fit;
-    if (fit == null) return const [];
-    return [
-      if (fit.slope != null) 'throw distance',
-      if (fit.zoom != null) 'zoom',
-      if (fit.zoomSlope != null) 'zoom × distance',
-      ...fit.offsets.keys,
-    ];
-  }
+  /// Gobo wheels and prisms in [optics] that have no offset in the table,
+  /// so the prediction may be off. Frost is never reported.
+  Set<String> unmeasured(OpticalState optics) => {
+        for (final e in optics.elements.entries)
+          if (e.value > 0.05 &&
+              (e.key.startsWith('gobo:') || e.key.startsWith('prism:')) &&
+              !offsets.containsKey(e.key))
+            e.key
+      };
 
-  /// The throw range the points cover, in metres.
+  /// The throw range the rows cover, in metres.
   ({double min, double max})? get throwRange {
-    if (points.isEmpty) return null;
-    final d = points.map((p) => p.distance);
+    final d = [
+      for (final r in [...narrow, ...wide]) r.distance
+    ];
+    if (d.isEmpty) return null;
     return (min: d.reduce(math.min), max: d.reduce(math.max));
   }
 
-  /// The correction an element adds at the middle of the measured throws,
-  /// 0–1 of the focus channel, or null if it was never measured.
-  double? correction(String elementId) => _fit?.offsets[elementId];
-
-  /// This model with [p] added. A point with the same setup and throw as
-  /// an existing one replaces it, so measuring again refines rather than
+  /// This table with [row] added to [zoom]'s table. A row at the same throw
+  /// (within 1 cm) replaces it, so measuring again refines rather than
   /// piles up.
-  FocusModel withPoint(FocusPoint p) {
-    final u = 1 / math.max(p.distance, minDistance);
+  FocusModel withRow(FocusZoom zoom, FocusRow row) {
     final kept = [
-      for (final q in points)
-        if (!(q.optics.sameSetup(p.optics) &&
-            (1 / math.max(q.distance, minDistance) - u).abs() < _sameThrow))
-          q,
+      for (final r in rows(zoom))
+        if ((r.distance - row.distance).abs() >= 0.01) r,
     ];
-    return FocusModel(profileKey: profileKey, points: [...kept, p]);
+    return _with(zoom, [...kept, row]);
   }
 
-  FocusModel withoutPoint(int index) => FocusModel(
+  /// This table with row [index] of [zoom]'s table replaced by [row].
+  FocusModel withRowAt(FocusZoom zoom, int index, FocusRow row) {
+    final list = [...rows(zoom)];
+    if (index < 0 || index >= list.length) return this;
+    list[index] = row;
+    return _with(zoom, list);
+  }
+
+  FocusModel withoutRow(FocusZoom zoom, int index) {
+    final list = [...rows(zoom)];
+    if (index < 0 || index >= list.length) return this;
+    list.removeAt(index);
+    return _with(zoom, list);
+  }
+
+  /// This table with [elementId]'s offset set, or removed with null.
+  FocusModel withOffset(String elementId, double? offset) {
+    final next = Map.of(offsets);
+    if (offset == null) {
+      next.remove(elementId);
+    } else {
+      next[elementId] = offset.clamp(-1.0, 1.0);
+    }
+    return FocusModel(
+        profileKey: profileKey, narrow: narrow, wide: wide, offsets: next);
+  }
+
+  FocusModel _with(FocusZoom zoom, List<FocusRow> list) => FocusModel(
         profileKey: profileKey,
-        points: [...points]..removeAt(index),
+        narrow: zoom == FocusZoom.narrow ? list : narrow,
+        wide: zoom == FocusZoom.wide ? list : wide,
+        offsets: offsets,
       );
 
   Map<String, dynamic> toJson() => {
         'profile': profileKey,
-        'points': [for (final p in points) p.toJson()],
+        'narrow': [for (final r in narrow) r.toJson()],
+        if (wide.isNotEmpty) 'wide': [for (final r in wide) r.toJson()],
+        if (offsets.isNotEmpty) 'offsets': offsets,
       };
 
-  factory FocusModel.fromJson(Map json) => FocusModel(
-        profileKey: json['profile'] as String,
-        points: [
-          for (final p in (json['points'] as List? ?? const []))
-            FocusPoint.fromJson(p as Map),
-        ],
-      );
-}
-
-/// A least-squares fit of focus against 1/d, zoom and elements, using
-/// only the terms the points can pin down.
-class _Fit {
-  _Fit._(this.uMean, this.zMean, this.coef, this.terms);
-
-  final double uMean;
-  final double zMean;
-  final List<double> coef;
-  final List<_Term> terms;
-
-  double? _coefOf(_TermKind k, [String? element]) {
-    for (final (i, t) in terms.indexed) {
-      if (t.kind == k && t.element == element) return coef[i];
-    }
-    return null;
-  }
-
-  double? get slope => _coefOf(_TermKind.u);
-  double? get zoom => _coefOf(_TermKind.z);
-  double? get zoomSlope => _coefOf(_TermKind.uz);
-  Map<String, double> get offsets => {
-        for (final (i, t) in terms.indexed)
-          if (t.kind == _TermKind.offset) t.element!: coef[i],
-      };
-
-  static _Fit? of(List<FocusPoint> points) {
-    if (points.isEmpty) return null;
-    final us = [for (final p in points) 1 / math.max(p.distance, 0.5)];
-    final zs = [for (final p in points) p.optics.zoom];
-    final uMean = us.reduce((a, b) => a + b) / us.length;
-    final zMean = zs.reduce((a, b) => a + b) / zs.length;
-    double spread(Iterable<double> v) =>
-        v.isEmpty ? 0 : v.reduce(math.max) - v.reduce(math.min);
-
-    final terms = <_Term>[const _Term(_TermKind.one)];
-    final uVaries = spread(us) > FocusModel._sameThrow;
-    final zVaries = spread(zs) > 0.05;
-    if (uVaries) terms.add(const _Term(_TermKind.u));
-    if (zVaries) terms.add(const _Term(_TermKind.z));
-    if (uVaries && zVaries && points.length >= 4) {
-      terms.add(const _Term(_TermKind.uz));
-    }
-    final count = <String, int>{};
-    for (final p in points) {
-      for (final e in p.optics.elements.entries) {
-        if (e.value > 0.05) count[e.key] = (count[e.key] ?? 0) + 1;
+  /// Reads a table. Calibrations saved before tables (a list of measured
+  /// `points`) are converted: open-beam points become rows, in the narrow
+  /// table when their zoom was in the lower half of the channel and the
+  /// wide table otherwise; points with a gobo or prism are dropped.
+  factory FocusModel.fromJson(Map json) {
+    List<FocusRow> rowsOf(Object? v) => [
+          for (final r in (v as List? ?? const [])) FocusRow.fromJson(r as Map),
+        ];
+    final narrow = rowsOf(json['narrow']);
+    final wide = rowsOf(json['wide']);
+    final legacy = json['points'];
+    if (legacy is List) {
+      for (final p in legacy) {
+        if (p is! Map) continue;
+        final optics = OpticalState.fromJson(p);
+        if (optics.elements.values.any((v) => v > 0.05)) continue;
+        final row = FocusRow.fromJson(p);
+        (optics.zoom < 0.5 ? narrow : wide).add(row);
       }
     }
-    // An element in every point can't be told apart from the base line,
-    // so it is part of it.
-    final gobos = count.keys.where((k) => k.startsWith('gobo:')).toList()
-      ..sort((a, b) => count[b]! - count[a]!);
-    // With open-beam points the open beam is the base line and every gobo
-    // wheel gets its own correction; without them the most measured wheel
-    // is the reference.
-    final hasOpen = points.any((p) => !p.optics.elements.entries
-        .any((e) => e.key.startsWith('gobo:') && e.value > 0.05));
-    final reference = hasOpen ? null : gobos.firstOrNull;
-    final elements = [
-      for (final e in count.keys)
-        if (e != reference && count[e]! < points.length) e
-    ]..sort();
-    for (final e in elements) {
-      terms.add(_Term(_TermKind.offset, e));
-      final withIt = [
-        for (final (i, p) in points.indexed)
-          if ((p.optics.elements[e] ?? 0) > 0.05) us[i]
-      ];
-      // A slope of its own once it has been measured at two throws and
-      // the base line is known too.
-      if (uVaries && spread(withIt) > FocusModel._sameThrow) {
-        terms.add(_Term(_TermKind.slope, e));
-      }
-    }
-
-    final rows = [
-      for (final (i, p) in points.indexed)
-        [for (final t in terms) t.value(us[i] - uMean, p.optics, zMean)],
-    ];
-    final y = [for (final p in points) p.focus];
-    final coef = _ridge(rows, y);
-    return _Fit._(uMean, zMean, coef, terms);
-  }
-
-  double predict(double u, OpticalState optics) {
-    var out = 0.0;
-    for (final (i, t) in terms.indexed) {
-      out += coef[i] * t.value(u - uMean, optics, zMean);
-    }
-    return out;
+    return FocusModel(
+      profileKey: json['profile'] as String,
+      narrow: narrow,
+      wide: wide,
+      offsets: {
+        for (final e in ((json['offsets'] as Map?) ?? const {}).entries)
+          e.key as String: (e.value as num).toDouble().clamp(-1.0, 1.0),
+      },
+    );
   }
 }
 
-enum _TermKind { one, u, z, uz, offset, slope }
+List<FocusRow> _sorted(List<FocusRow> rows) =>
+    [...rows]..sort((a, b) => a.distance.compareTo(b.distance));
 
-class _Term {
-  const _Term(this.kind, [this.element]);
-  final _TermKind kind;
-  final String? element;
-
-  double value(double du, OpticalState o, double zMean) {
-    final dz = o.zoom - zMean;
-    final amount = element == null ? 0.0 : (o.elements[element] ?? 0);
-    return switch (kind) {
-      _TermKind.one => 1,
-      _TermKind.u => du,
-      _TermKind.z => dz,
-      _TermKind.uz => du * dz,
-      _TermKind.offset => amount,
-      _TermKind.slope => amount * du,
-    };
+/// Focus at [distance] from [rows] (sorted by distance), linear in 1/d
+/// between rows and carried on along the end segment beyond them.
+double? _curve(List<FocusRow> rows, double distance) {
+  if (rows.isEmpty) return null;
+  if (rows.length == 1) return rows.first.focus;
+  double u(double d) => 1 / math.max(d, FocusModel.minDistance);
+  final x = u(distance);
+  // Sorted by distance means sorted by u descending; walk the segments.
+  var i = 0;
+  while (i < rows.length - 2 && distance > rows[i + 1].distance) {
+    i++;
   }
-}
-
-/// Least squares with a tiny ridge on every term but the first, so terms
-/// the points can't tell apart share out evenly instead of blowing up.
-List<double> _ridge(List<List<double>> x, List<double> y) {
-  final n = x.first.length;
-  final a = List.generate(n, (_) => List.filled(n + 1, 0.0));
-  for (var r = 0; r < x.length; r++) {
-    for (var i = 0; i < n; i++) {
-      for (var j = 0; j < n; j++) {
-        a[i][j] += x[r][i] * x[r][j];
-      }
-      a[i][n] += x[r][i] * y[r];
-    }
-  }
-  for (var i = 1; i < n; i++) {
-    a[i][i] += 1e-8;
-  }
-  // Gaussian elimination with partial pivoting.
-  for (var c = 0; c < n; c++) {
-    var pivot = c;
-    for (var r = c + 1; r < n; r++) {
-      if (a[r][c].abs() > a[pivot][c].abs()) pivot = r;
-    }
-    final tmp = a[c];
-    a[c] = a[pivot];
-    a[pivot] = tmp;
-    final d = a[c][c];
-    if (d.abs() < 1e-15) continue;
-    for (var r = 0; r < n; r++) {
-      if (r == c) continue;
-      final k = a[r][c] / d;
-      if (k == 0) continue;
-      for (var j = c; j <= n; j++) {
-        a[r][j] -= k * a[c][j];
-      }
-    }
-  }
-  return [
-    for (var i = 0; i < n; i++) a[i][i].abs() < 1e-15 ? 0.0 : a[i][n] / a[i][i]
-  ];
+  final a = rows[i], b = rows[i + 1];
+  final ua = u(a.distance), ub = u(b.distance);
+  if ((ua - ub).abs() < 1e-9) return (a.focus + b.focus) / 2;
+  final t = (x - ua) / (ub - ua);
+  return a.focus + (b.focus - a.focus) * t;
 }

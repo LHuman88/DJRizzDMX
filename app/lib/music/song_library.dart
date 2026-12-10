@@ -195,6 +195,18 @@ class SongLibrary extends ChangeNotifier {
   Map<String, dynamic>? design(String trackKey, String cacheKey) =>
       _songs[trackKey]?.designs[cacheKey];
 
+  /// The newest saved design for [trackKey] whose key starts with
+  /// [prefix]: one made for the same biases and groups before the patch,
+  /// venue or groups changed.
+  Map<String, dynamic>? designLike(String trackKey, String prefix) {
+    final d = _songs[trackKey]?.designs;
+    if (d == null) return null;
+    for (final e in d.entries.toList().reversed) {
+      if (e.key.startsWith(prefix)) return e.value;
+    }
+    return null;
+  }
+
   Future<void> putDesign(
     NowPlaying track,
     String cacheKey,

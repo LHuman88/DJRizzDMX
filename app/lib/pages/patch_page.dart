@@ -1,16 +1,20 @@
 import 'package:dmx_engine/dmx_engine.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../controls/limits_editor.dart';
 import '../rig_controller.dart';
+import '../settings/app_settings.dart';
+import 'music_page.dart' show ClaudeSettingsCard;
 
 /// Where each fixture sits: start address, universe and DMX mode (channel
 /// count). Edits go live as soon as the whole patch is valid; while it isn't,
 /// the problems are listed and the engine keeps the last good patch.
 class PatchPage extends StatefulWidget {
-  const PatchPage({super.key, required this.rig});
+  const PatchPage({super.key, required this.rig, this.settings});
 
   final RigController rig;
+
+  /// For the Claude API key card at the bottom of the page.
+  final AppSettings? settings;
 
   @override
   State<PatchPage> createState() => _PatchPageState();
@@ -22,8 +26,6 @@ class _PatchPageState extends State<PatchPage> {
   final Map<String, TextEditingController> _labels = {};
   final Set<String> _badNumber = {};
 
-  /// Fixtures whose pan/tilt limits editor is open.
-  final Set<String> _limitsOpen = {};
   List<PatchIssue> _issues = const [];
 
   RigController get rig => widget.rig;
@@ -151,6 +153,12 @@ class _PatchPageState extends State<PatchPage> {
       key: const Key('patch-list'),
       padding: const EdgeInsets.all(16),
       buildDefaultDragHandles: false,
+      footer: widget.settings == null
+          ? null
+          : Padding(
+              padding: const EdgeInsets.only(top: 16),
+              child: ClaudeSettingsCard(settings: widget.settings!),
+            ),
       header: header,
       onReorderItem: _reorder,
       children: [
@@ -320,21 +328,20 @@ class _PatchPageState extends State<PatchPage> {
                           selected: e.invertTilt,
                           onSelected: (v) => _update(e.copyWith(invertTilt: v)),
                         ),
-                        TextButton.icon(
-                          key: Key('limits-open:${e.id}'),
-                          icon: Icon(
-                            _limitsOpen.contains(e.id)
-                                ? Icons.expand_less
-                                : Icons.expand_more,
+                        Tooltip(
+                          message: 'Set limits on the Control page',
+                          child: Chip(
+                            key: Key('limits-state:${e.id}'),
+                            visualDensity: VisualDensity.compact,
+                            avatar: const Icon(Icons.fence, size: 16),
+                            label: Text(
+                              e.limits.isNone
+                                  ? 'Limits: off'
+                                  : e.limits.hasCurve
+                                  ? 'Limits: on (by pan)'
+                                  : 'Limits: on',
+                            ),
                           ),
-                          label: Text(
-                            e.limits.isNone ? 'Limits: off' : 'Limits: on',
-                          ),
-                          onPressed: () => setState(() {
-                            if (!_limitsOpen.remove(e.id)) {
-                              _limitsOpen.add(e.id);
-                            }
-                          }),
                         ),
                       ],
                     ],
@@ -348,23 +355,6 @@ class _PatchPageState extends State<PatchPage> {
                 ),
               ],
             ),
-            if (hasPanTilt && _limitsOpen.contains(e.id))
-              Padding(
-                padding: const EdgeInsets.fromLTRB(40, 8, 0, 4),
-                child: PanTiltLimitsEditor(
-                  id: e.id,
-                  limits: e.limits,
-                  travel: rig.travelDeg(e),
-                  onChanged: (l) {
-                    _update(e.copyWith(limits: l));
-                    if (l.isNone && rig.sweep?.id == e.id) rig.stopSweep();
-                  },
-                  sweeping: rig.sweep?.id == e.id ? rig.sweep!.axis : null,
-                  onSweep: (axis) => axis == null
-                      ? rig.stopSweep()
-                      : rig.startSweep(e.id, axis),
-                ),
-              ),
             for (final i in issues)
               Padding(
                 padding: const EdgeInsets.fromLTRB(40, 2, 0, 2),

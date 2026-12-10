@@ -2,6 +2,7 @@ import 'package:dmx_engine/dmx_engine.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../controls/channel_controls.dart';
+import '../controls/limits_editor.dart';
 import '../focus/focus_calibration_sheet.dart';
 import '../rig_controller.dart';
 
@@ -76,10 +77,86 @@ class FixtureControlPanel extends StatefulWidget {
 class _FixtureControlPanelState extends State<FixtureControlPanel> {
   bool _unlocked = false;
 
+  bool _limitsOpen = false;
+
   @override
   void didUpdateWidget(FixtureControlPanel old) {
     super.didUpdateWidget(old);
-    if (old.entry.id != widget.entry.id) _unlocked = false;
+    if (old.entry.id != widget.entry.id) {
+      _unlocked = false;
+      if (widget.rig.sweep?.id == old.entry.id) widget.rig.stopSweep();
+    }
+  }
+
+  @override
+  void dispose() {
+    // A limit sweep only runs while its editor is on screen.
+    widget.rig.stopSweep(notify: false);
+    super.dispose();
+  }
+
+  bool get _moves => widget.rig
+      .modeOf(widget.entry)
+      .slots
+      .any(
+        (s) =>
+            s != null &&
+            (s.channel.role == ChannelRole.pan ||
+                s.channel.role == ChannelRole.tilt),
+      );
+
+  Widget _limitsCard(BuildContext context) {
+    final rig = widget.rig;
+    final e = widget.entry;
+    final text = Theme.of(context).textTheme;
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            InkWell(
+              key: Key('limits-open:${e.id}'),
+              onTap: () => setState(() => _limitsOpen = !_limitsOpen),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(
+                  children: [
+                    const Icon(Icons.fence, size: 18),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Pan and tilt limits: '
+                        '${e.limits.isNone
+                            ? 'off'
+                            : e.limits.hasCurve
+                            ? 'on, tilt by pan'
+                            : 'on'}',
+                        style: text.titleSmall,
+                      ),
+                    ),
+                    Icon(_limitsOpen ? Icons.expand_less : Icons.expand_more),
+                  ],
+                ),
+              ),
+            ),
+            if (_limitsOpen)
+              PanTiltLimitsEditor(
+                id: e.id,
+                limits: e.limits,
+                travel: rig.travelDeg(e),
+                headPan: rig.headPosition(e.id).pan,
+                copySources: rig.limitSources(e.id),
+                onChanged: (l) => rig.setLimits(e.id, l),
+                sweeping: rig.sweep?.id == e.id ? rig.sweep!.axis : null,
+                onSweep: (axis) =>
+                    axis == null ? rig.stopSweep() : rig.startSweep(e.id, axis),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -204,6 +281,7 @@ class _FixtureControlPanelState extends State<FixtureControlPanel> {
                   ),
                 ),
               const SizedBox(height: 10),
+              if (_moves) ...[_limitsCard(context), const SizedBox(height: 10)],
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [

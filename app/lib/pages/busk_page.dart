@@ -2,30 +2,65 @@ import 'package:dmx_engine/dmx_engine.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../ai/ai_busk_controller.dart';
+import '../ai/special_effect_sheet.dart';
 import '../busk/busk_controller.dart';
+import '../music/music_controller.dart';
+import '../music/song_prep.dart';
 import '../rig_controller.dart';
+import '../settings/app_settings.dart';
+import 'music_page.dart';
 
 /// The live busker screen, for a large touch screen used standing in the
 /// dark. Same order every time: tempo across the top, groups on the left,
 /// content (looks, colour, intensity, position, effects) in the middle,
 /// masters on the right, safety and flash buttons along the bottom.
+///
+/// With the music side ([music], [ai], [settings]) it is also the music
+/// page: AI Busk, beat, now playing, song prep and biases sit under the
+/// masters on a wide screen, and after them on a narrow one.
 class BuskPage extends StatelessWidget {
-  const BuskPage({super.key, required this.rig, required this.busk});
+  const BuskPage({
+    super.key,
+    required this.rig,
+    required this.busk,
+    this.music,
+    this.ai,
+    this.settings,
+    this.prep,
+    this.songsFolder,
+  });
 
   final RigController rig;
   final BuskController busk;
+  final MusicController? music;
+  final AiBuskController? ai;
+  final AppSettings? settings;
+  final SongPrep? prep;
+  final String? songsFolder;
+
+  MusicPanel? get _panel => music == null || ai == null || settings == null
+      ? null
+      : MusicPanel(
+          music: music!,
+          busk: ai!,
+          settings: settings!,
+          prep: prep,
+          songsFolder: songsFolder,
+        );
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: busk,
+      listenable: Listenable.merge([busk, ?music, ?ai, ?settings]),
       builder: (context, _) {
         busk.syncGroups();
+        final panel = _panel;
         return LayoutBuilder(
           builder: (context, box) {
             final wide = box.maxWidth >= 1000;
             final groups = _GroupColumn(busk: busk, wide: wide);
-            final content = _Content(rig: rig, busk: busk);
+            final content = _Content(rig: rig, busk: busk, settings: settings);
             final masters = _Masters(rig: rig, busk: busk);
             return Column(
               children: [
@@ -41,19 +76,46 @@ class BuskPage extends StatelessWidget {
                             Expanded(child: content),
                             const VerticalDivider(width: 1),
                             SizedBox(
-                              width: [
-                                (busk.groups.length + 4) * 76.0 + 48,
-                                box.maxWidth * 0.48,
-                              ].reduce((a, b) => a < b ? a : b),
-                              child: masters,
+                              width: panel == null
+                                  ? [
+                                      (busk.groups.length + 4) * 76.0 + 48,
+                                      box.maxWidth * 0.48,
+                                    ].reduce((a, b) => a < b ? a : b)
+                                  : (box.maxWidth * 0.3).clamp(380.0, 480.0),
+                              child: panel == null
+                                  ? masters
+                                  : Column(
+                                      children: [
+                                        SizedBox(height: 320, child: masters),
+                                        const Divider(height: 1),
+                                        Expanded(
+                                          child: ListView(
+                                            key: const Key('music-panel'),
+                                            padding: const EdgeInsets.all(8),
+                                            children: panel.cards(),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                             ),
                           ],
                         )
                       : ListView(
+                          key: const Key('busk-scroll'),
                           children: [
                             groups,
                             content,
                             SizedBox(height: 360, child: masters),
+                            if (panel != null)
+                              Padding(
+                                key: const Key('music-panel'),
+                                padding: const EdgeInsets.all(8),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: panel.cards(),
+                                ),
+                              ),
                           ],
                         ),
                 ),
@@ -283,9 +345,12 @@ class _GroupColumn extends StatelessWidget {
 // ---- Content ----
 
 class _Content extends StatelessWidget {
-  const _Content({required this.rig, required this.busk});
+  const _Content({required this.rig, required this.busk, this.settings});
   final RigController rig;
   final BuskController busk;
+
+  /// For the AI special effect generator's Claude key.
+  final AppSettings? settings;
 
   static const _fxIcons = {
     BuskEffectKind.pulse: Icons.waves,
@@ -303,164 +368,521 @@ class _Content extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scenes = rig.scenes;
-    return ListView(
+    return SingleChildScrollView(
       padding: const EdgeInsets.all(12),
-      shrinkWrap: true,
       primary: false,
-      children: [
-        const _Header('LOOKS'),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final s in scenes)
-              _Pad(
-                key: Key('busk-look:${s.id}'),
-                label: s.name,
-                width: 150,
-                height: 72,
-                onTap: () => busk.recallLook(s.id),
-              ),
-            _Pad(
-              key: const Key('busk-save-look'),
-              label: 'Save look',
-              icon: Icons.add,
-              width: 150,
-              height: 72,
-              outlined: true,
-              onTap: busk.locked
-                  ? null
-                  : () => rig.captureScene('Look ${scenes.length + 1}'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        const _Header('COLOUR'),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final c in BuskController.palette)
-              _Pad(
-                key: Key('busk-color:${c.name}'),
-                label: c.name,
-                width: 96,
-                height: 72,
-                color: _toColor(c.rgb),
-                darkText: c.rgb.g > 0.6 || (c.rgb.r > 0.9 && c.rgb.b > 0.6),
-                onTap: () => busk.setColor(c.rgb),
-              ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        Wrap(
-          spacing: 32,
-          runSpacing: 16,
-          children: [
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const _Header('INTENSITY'),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    for (final (label, v) in const [
-                      ('Full', 1.0),
-                      ('75%', 0.75),
-                      ('50%', 0.5),
-                      ('25%', 0.25),
-                      ('Off', 0.0),
-                    ])
-                      _Pad(
-                        key: Key('busk-int:$label'),
-                        label: label,
-                        width: 80,
-                        height: 64,
-                        onTap: () => busk.setIntensity(v),
-                      ),
-                  ],
-                ),
-              ],
-            ),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const _Header('POSITION', hint: 'movers'),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    for (final (label, id) in const [
-                      ('Centre', 'centre'),
-                      ('Fan', 'fan'),
-                      ('Cross', 'cross'),
-                    ])
-                      _Pad(
-                        key: Key('busk-pos:$id'),
-                        label: label,
-                        width: 96,
-                        height: 64,
-                        onTap: () => busk.setPosition(id),
-                      ),
-                  ],
-                ),
-              ],
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            const _Header('EFFECTS'),
-            const SizedBox(width: 24),
-            SegmentedButton<double>(
-              key: const Key('busk-spread'),
-              showSelectedIcon: false,
-              segments: const [
-                ButtonSegment(value: 0, label: Text('Together')),
-                ButtonSegment(value: 1, label: Text('Spread')),
-              ],
-              selected: {busk.spread},
-              onSelectionChanged: (s) => busk.setSpread(s.first),
-            ),
-            TextButton.icon(
-              key: const Key('busk-stop-fx'),
-              onPressed: busk.locked ? null : () => busk.stopEffects(),
-              icon: const Icon(Icons.stop_circle_outlined),
-              label: const Text('Stop FX on selection'),
-            ),
-          ],
-        ),
-        for (final family in BuskEffectFamily.values) ...[
-          Padding(
-            padding: const EdgeInsets.only(top: 6, bottom: 4),
-            child: Text(switch (family) {
-              BuskEffectFamily.intensity => 'Intensity',
-              BuskEffectFamily.color => 'Colour',
-              BuskEffectFamily.position => 'Movement',
-            }, style: Theme.of(context).textTheme.labelMedium),
-          ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const _Header('LOOKS', hint: 'hold to rename'),
           Wrap(
             spacing: 8,
             runSpacing: 8,
             children: [
-              for (final k in BuskEffectKind.values)
-                if (k.family == family)
-                  _Pad(
-                    key: Key('busk-fx:${k.name}'),
-                    label: k.label,
-                    icon: _fxIcons[k],
-                    width: 130,
-                    height: 72,
-                    lit: busk.activeOnSelection(k) != null,
-                    dim: busk.isRunning(k),
-                    onTap: () => busk.toggleEffect(k),
+              for (final s in scenes)
+                _Pad(
+                  key: Key('busk-look:${s.id}'),
+                  label: s.name,
+                  width: 150,
+                  height: 72,
+                  onTap: () => busk.recallLook(s.id),
+                  onLongPress: busk.locked
+                      ? null
+                      : () async {
+                          final name = await _askName(
+                            context,
+                            title: 'Rename look',
+                            initial: s.name,
+                          );
+                          if (name != null) rig.renameScene(s.id, name);
+                        },
+                ),
+              _Pad(
+                key: const Key('busk-save-look'),
+                label: 'Save look',
+                icon: Icons.add,
+                width: 150,
+                height: 72,
+                outlined: true,
+                onTap: busk.locked
+                    ? null
+                    : () => rig.captureScene('Look ${scenes.length + 1}'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          const _Header('COLOUR'),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final c in BuskController.palette)
+                _Pad(
+                  key: Key('busk-color:${c.name}'),
+                  label: c.name,
+                  width: 96,
+                  height: 72,
+                  color: _toColor(c.rgb),
+                  darkText: c.rgb.g > 0.6 || (c.rgb.r > 0.9 && c.rgb.b > 0.6),
+                  onTap: () => busk.setColor(c.rgb),
+                ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 32,
+            runSpacing: 16,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const _Header('INTENSITY'),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final (label, v) in const [
+                        ('Full', 1.0),
+                        ('75%', 0.75),
+                        ('50%', 0.5),
+                        ('25%', 0.25),
+                        ('Off', 0.0),
+                      ])
+                        _Pad(
+                          key: Key('busk-int:$label'),
+                          label: label,
+                          width: 80,
+                          height: 64,
+                          onTap: () => busk.setIntensity(v),
+                        ),
+                    ],
                   ),
+                ],
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const _Header('POSITION', hint: 'movers'),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final (label, id) in const [
+                        ('Centre', 'centre'),
+                        ('Fan', 'fan'),
+                        ('Cross', 'cross'),
+                      ])
+                        _Pad(
+                          key: Key('busk-pos:$id'),
+                          label: label,
+                          width: 96,
+                          height: 64,
+                          onTap: () => busk.setPosition(id),
+                        ),
+                      // The venue's own points (Venue page): aim the
+                      // selected movers there.
+                      for (final p in rig.venue.points)
+                        _Pad(
+                          key: Key('busk-room:${p.id}'),
+                          label: p.name,
+                          icon: Icons.place_outlined,
+                          width: 110,
+                          height: 64,
+                          color: const Color(0xFF16303A),
+                          onTap: () {
+                            if (busk.aimAt(p.point) == 0) {
+                              ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    'No selected mover is placed in the venue '
+                                    'and can reach ${p.name}',
+                                  ),
+                                ),
+                              );
+                            }
+                          },
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              const _Header('EFFECTS'),
+              const SizedBox(width: 24),
+              SegmentedButton<double>(
+                key: const Key('busk-spread'),
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment(value: 0, label: Text('Together')),
+                  ButtonSegment(value: 1, label: Text('Spread')),
+                ],
+                selected: {busk.spread},
+                onSelectionChanged: (s) => busk.setSpread(s.first),
+              ),
+              TextButton.icon(
+                key: const Key('busk-stop-fx'),
+                onPressed: busk.locked ? null : () => busk.stopEffects(),
+                icon: const Icon(Icons.stop_circle_outlined),
+                label: const Text('Stop FX on selection'),
+              ),
+            ],
+          ),
+          for (final family in BuskEffectFamily.values)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              // Label, pads, then the family's own options, on one row
+              // when there is room.
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  SizedBox(
+                    width: 72,
+                    child: Text(switch (family) {
+                      BuskEffectFamily.intensity => 'Intensity',
+                      BuskEffectFamily.color => 'Colour',
+                      BuskEffectFamily.position => 'Movement',
+                    }, style: Theme.of(context).textTheme.labelMedium),
+                  ),
+                  for (final k in BuskEffectKind.values)
+                    if (k.family == family)
+                      _Pad(
+                        key: Key('busk-fx:${k.name}'),
+                        label: k.label,
+                        icon: _fxIcons[k],
+                        width: 130,
+                        height: 72,
+                        lit: busk.activeOnSelection(k) != null,
+                        dim: busk.isRunning(k),
+                        onTap: () => busk.toggleEffect(k),
+                      ),
+                  if (family == BuskEffectFamily.intensity)
+                    SegmentedButton<double>(
+                      key: const Key('busk-int-speed'),
+                      showSelectedIcon: false,
+                      style: SegmentedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      segments: const [
+                        ButtonSegment(value: 0.25, label: Text('¼')),
+                        ButtonSegment(value: 0.5, label: Text('½')),
+                        ButtonSegment(value: 1, label: Text('×1')),
+                        ButtonSegment(value: 2, label: Text('×2')),
+                        ButtonSegment(value: 4, label: Text('×4')),
+                      ],
+                      selected: {busk.intensitySpeed},
+                      onSelectionChanged: (v) =>
+                          busk.setIntensitySpeed(v.first),
+                    ),
+                  if (family == BuskEffectFamily.color)
+                    _ChaseColors(busk: busk),
+                ],
+              ),
+            ),
+          const SizedBox(height: 16),
+          const _Header('SPECIAL FX', hint: 'made with AI · hold for options'),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final fx in rig.specialEffects)
+                _Pad(
+                  key: Key('busk-sfx:${fx.id}'),
+                  label: fx.name,
+                  icon: Icons.auto_awesome_motion,
+                  width: 150,
+                  height: 72,
+                  lit: busk.specialOnSelection(fx.id),
+                  dim: busk.specialRunning(fx.id),
+                  onTap: () => busk.toggleSpecial(fx),
+                  onLongPress: busk.locked
+                      ? null
+                      : () => _specialMenu(context, fx),
+                ),
+              _Pad(
+                key: const Key('busk-sfx-new'),
+                label: 'New AI effect',
+                icon: Icons.auto_awesome,
+                width: 150,
+                height: 72,
+                outlined: true,
+                onTap: busk.locked || settings == null
+                    ? null
+                    : () => showSpecialEffectStudio(
+                        context,
+                        busk: busk,
+                        settings: settings!,
+                      ),
+              ),
             ],
           ),
         ],
+      ),
+    );
+  }
+
+  Future<void> _specialMenu(BuildContext context, SpecialEffect fx) async {
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      builder: (c) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              title: Text(fx.name),
+              subtitle: fx.summary.isEmpty ? null : Text(fx.summary),
+            ),
+            if (settings != null)
+              ListTile(
+                key: const Key('sfx-menu:refine'),
+                leading: const Icon(Icons.auto_fix_high),
+                title: const Text('Test and refine with AI'),
+                onTap: () => Navigator.pop(c, 'refine'),
+              ),
+            ListTile(
+              key: const Key('sfx-menu:rename'),
+              leading: const Icon(Icons.edit_outlined),
+              title: const Text('Rename'),
+              onTap: () => Navigator.pop(c, 'rename'),
+            ),
+            ListTile(
+              key: const Key('sfx-menu:delete'),
+              leading: const Icon(Icons.delete_outline),
+              title: const Text('Delete'),
+              onTap: () => Navigator.pop(c, 'delete'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!context.mounted) return;
+    switch (choice) {
+      case 'refine':
+        await showSpecialEffectStudio(
+          context,
+          busk: busk,
+          settings: settings!,
+          editing: fx,
+        );
+      case 'rename':
+        final name = await _askName(
+          context,
+          title: 'Rename effect',
+          initial: fx.name,
+        );
+        if (name != null) rig.renameSpecialEffect(fx.id, name);
+      case 'delete':
+        busk.stopSpecial(fx.id);
+        rig.deleteSpecialEffect(fx.id);
+    }
+  }
+}
+
+/// Asks for a name; null if cancelled or left empty.
+Future<String?> _askName(
+  BuildContext context, {
+  required String title,
+  required String initial,
+}) async {
+  final name = await showDialog<String>(
+    context: context,
+    builder: (d) => _NameDialog(title: title, initial: initial),
+  );
+  final t = name?.trim() ?? '';
+  return t.isEmpty ? null : t;
+}
+
+/// Asks for a name. Owns its text controller, so it lives as long as the
+/// dialog does, closing animation included.
+class _NameDialog extends StatefulWidget {
+  const _NameDialog({required this.title, required this.initial});
+  final String title;
+  final String initial;
+
+  @override
+  State<_NameDialog> createState() => _NameDialogState();
+}
+
+class _NameDialogState extends State<_NameDialog> {
+  late final _c = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.title),
+    content: TextField(
+      key: const Key('name-field'),
+      controller: _c,
+      autofocus: true,
+      onSubmitted: (v) => Navigator.pop(context, v),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        key: const Key('name-ok'),
+        onPressed: () => Navigator.pop(context, _c.text),
+        child: const Text('OK'),
+      ),
+    ],
+  );
+}
+
+/// The colour chase's colours as swatches; tap to pick them.
+class _ChaseColors extends StatelessWidget {
+  const _ChaseColors({required this.busk});
+  final BuskController busk;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      key: const Key('busk-chase-colors'),
+      borderRadius: BorderRadius.circular(8),
+      onTap: busk.locked ? null : () => _pick(context),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('Chase colours '),
+            for (final c in busk.chaseColors)
+              Container(
+                width: 18,
+                height: 18,
+                margin: const EdgeInsets.only(left: 3),
+                decoration: BoxDecoration(
+                  color: _toColor(c),
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(color: Colors.white24),
+                ),
+              ),
+            const Icon(Icons.edit, size: 16),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pick(BuildContext context) async {
+    final picked = await showDialog<List<Rgb>>(
+      context: context,
+      builder: (_) => _ChaseColorDialog(initial: busk.chaseColors),
+    );
+    if (picked != null) busk.setChaseColors(picked);
+  }
+}
+
+class _ChaseColorDialog extends StatefulWidget {
+  const _ChaseColorDialog({required this.initial});
+  final List<Rgb> initial;
+
+  @override
+  State<_ChaseColorDialog> createState() => _ChaseColorDialogState();
+}
+
+class _ChaseColorDialogState extends State<_ChaseColorDialog> {
+  late final List<Rgb> _chosen = List.of(widget.initial);
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Colour chase colours'),
+      content: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Tap colours in the order the chase should step '
+              'through them (2 to 8). Tap a chosen colour below to remove it.',
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final c in BuskController.palette)
+                  InkWell(
+                    key: Key('chase-pick:${c.name}'),
+                    onTap: _chosen.length >= 8
+                        ? null
+                        : () => setState(() => _chosen.add(c.rgb)),
+                    child: Container(
+                      width: 56,
+                      height: 40,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: _toColor(c.rgb),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        c.name,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color:
+                              c.rgb.g > 0.6 || (c.rgb.r > 0.9 && c.rgb.b > 0.6)
+                              ? Colors.black
+                              : Colors.white,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            const Text('Chase order'),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final (i, c) in _chosen.indexed)
+                  InkWell(
+                    key: Key('chase-chosen:$i'),
+                    onTap: () => setState(() => _chosen.removeAt(i)),
+                    child: Container(
+                      width: 40,
+                      height: 40,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: _toColor(c),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: Colors.white38),
+                      ),
+                      child: Text('${i + 1}'),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const Key('chase-ok'),
+          onPressed: _chosen.length < 2
+              ? null
+              : () => Navigator.pop(context, _chosen),
+          child: const Text('Use these'),
+        ),
       ],
     );
   }
@@ -624,12 +1046,12 @@ class _SpeedStrip extends StatelessWidget {
             ('¼', 0.25),
           ])
             Padding(
-              padding: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.only(bottom: 6),
               child: _Pad(
                 key: Key('busk-speed:$v'),
                 label: label,
                 width: 68,
-                height: 60,
+                height: 48,
                 lit: busk.speed == v,
                 onTap: () => busk.setSpeed(v),
               ),

@@ -73,6 +73,42 @@ class AiBuskController extends ChangeNotifier {
   String status = 'Off';
 
   BuskLive live = const BuskLive();
+
+  /// Groups the operator has taken off AI Busk to run by hand (from the
+  /// busk screen, live). Their fixtures get their manual looks and
+  /// effects back while the rest of the rig stays AI driven.
+  final Set<String> excluded = {};
+
+  /// Fixtures in [excluded] groups.
+  Set<String> get excludedFixtures => {
+    for (final g in designRig.groups)
+      if (excluded.contains(g.id)) ...g.fixtureIds,
+  };
+
+  /// Takes group [groupId] off AI Busk (or gives it back) while it runs.
+  void setExcluded(String groupId, bool off) {
+    final before = excludedFixtures;
+    if (off ? !excluded.add(groupId) : !excluded.remove(groupId)) return;
+    final now = excludedFixtures;
+    if (running) {
+      // Newly manual fixtures go back to their own looks at once.
+      final released = now.difference(before);
+      if (released.isNotEmpty) rig.restoreManual(released);
+      _setDriver();
+    }
+    notifyListeners();
+  }
+
+  void _setDriver() {
+    final off = excludedFixtures;
+    // The Control page names AI Busk on the channels it changes.
+    rig.setLiveDriver('AI Busk', {
+      for (final g in busRig!.groups)
+        for (final id in g.fixtureIds)
+          if (!off.contains(id)) id,
+    });
+  }
+
   bool noStrobe = false;
   bool noMovement = false;
   double master = 1;
@@ -137,7 +173,10 @@ class AiBuskController extends ChangeNotifier {
     // Cached or fallback now; Claude is asked once the player exists, so a
     // fast reply can't be overwritten by the fallback.
     final cached = song == null ? null : _cached(song.key, busRig!);
-    final d = cached ?? _fallback(song);
+    final stale = song == null || cached != null
+        ? null
+        : _stale(song.key, busRig!);
+    final d = cached ?? stale ?? _fallback(song);
     player = BuskPlayer(busRig!, d, changeRate: biases.changeRate)
       ..load(
         d,
@@ -154,13 +193,11 @@ class AiBuskController extends ChangeNotifier {
     status = song == null ? 'Playing the built-in looks' : 'Playing: $song';
     _lastTick = _clock.elapsed;
     _ticker = Timer.periodic(const Duration(milliseconds: 25), (_) => _tick());
-    // The Control page names AI Busk on the channels it changes.
-    rig.setLiveDriver('AI Busk', {
-      for (final g in busRig!.groups) ...g.fixtureIds,
-    });
+    _setDriver();
     _lookedAhead = null;
     _lookAheadSeen = null;
     if (song != null && (cached == null || !_isFresh(song.key, cached))) {
+      // Includes a design saved before the rig or venue changed.
       unawaited(_askClaude(song, apply: true));
     }
     _lookAhead();
@@ -280,14 +317,17 @@ class AiBuskController extends ChangeNotifier {
     if (p.syncSong(at == null ? null : at + settings.latencyMs / 1000)) {
       notifyListeners();
     }
-    rig.sendLive(
-      p.render(
-        beats: beats,
-        seconds: now.inMicroseconds / 1e6,
-        live: live,
-        aim: _aim,
-      ),
+    final out = p.render(
+      beats: beats,
+      seconds: now.inMicroseconds / 1e6,
+      live: live,
+      aim: _aim,
     );
+    if (excluded.isNotEmpty) {
+      final off = excludedFixtures;
+      out.removeWhere((id, _) => off.contains(id));
+    }
+    rig.sendLive(out);
   }
 
   void _onBeat(BeatEvent b) {
@@ -335,8 +375,28 @@ class AiBuskController extends ChangeNotifier {
     seed: song?.key.hashCode ?? 0,
   );
 
-  String _cacheKey(String trackKey, [BuskRig? r]) =>
-      BuskDesignCache.keyFor(trackKey, biases, r ?? busRig!);
+  String _cacheKey(String trackKey, [BuskRig? r]) => BuskDesignCache.keyFor(
+    trackKey,
+    biases,
+    r ?? busRig!,
+    setup: rig.designSetup,
+  );
+
+  /// A design saved for this song, biases and groups before the patch,
+  /// venue, limits or groups changed. It still plays (it beats the
+  /// built-in looks) while Claude designs the song again.
+  BuskDesign? _stale(String trackKey, BuskRig r) {
+    final prefix = BuskDesignCache.staleKeyPrefix(trackKey, biases, r);
+    final j = songs?.designLike(trackKey, prefix);
+    if (j != null) {
+      try {
+        return BuskDesign.fromJson(j, groupIds: r.groupIds).withSource('cache');
+      } on FormatException {
+        // Try the old cache.
+      }
+    }
+    return cache.like(prefix, r);
+  }
 
   /// The design's cue start times fitted to the song's measured form, or
   /// null (counted in bars) when nothing is measured.
@@ -378,7 +438,7 @@ class AiBuskController extends ChangeNotifier {
     final cached = _cached(song.key, busRig!);
     if (cached != null && _isFresh(song.key, cached)) return cached;
     unawaited(_askClaude(song, apply: true));
-    return cached ?? _fallback(song);
+    return cached ?? _stale(song.key, busRig!) ?? _fallback(song);
   }
 
   /// A song just became learned: design it again from what was heard, so
@@ -448,16 +508,22 @@ class AiBuskController extends ChangeNotifier {
   BuskRig get designRig => running && busRig != null ? busRig! : _buildRig();
 
   /// Where a song's design stands, for the song prep list.
-  ({bool ready, bool fresh, bool designing, String basis}) designState(
-    String trackKey, [
-    BuskRig? rig,
-  ]) {
+  ({bool ready, bool fresh, bool designing, String basis, bool outOfDate})
+  designState(String trackKey, [BuskRig? rig]) {
     // Cheap: the page asks for every song in the list on each rebuild, so
     // read the saved JSON rather than parsing the design.
     final r = rig ?? designRig;
     final ck = _cacheKey(trackKey, r);
     final j = songs?.design(trackKey, ck);
-    final ready = j != null || cache.contains(ck);
+    final exact = j != null || cache.contains(ck);
+    final stale =
+        !exact &&
+        songs?.designLike(
+              trackKey,
+              BuskDesignCache.staleKeyPrefix(trackKey, biases, r),
+            ) !=
+            null;
+    final ready = exact;
     final basis = (j?['basis'] as String?) ?? 'none';
     final m = songs?.mapFor(trackKey);
     // Saved before designs planned the whole song: due for a redesign.
@@ -470,6 +536,7 @@ class AiBuskController extends ChangeNotifier {
           (m == null || m.basis == 'none' || basis == m.basis),
       designing: _inFlight.containsKey(ck),
       basis: basis,
+      outOfDate: stale,
     );
   }
 
@@ -509,7 +576,7 @@ class AiBuskController extends ChangeNotifier {
     if (s < cut || s > cut + fade) return;
     final next = np.upNext.first;
     if (next.key == np.key) return;
-    final cached = _cached(next.key, r);
+    final cached = _cached(next.key, r) ?? _stale(next.key, r);
     // No design ready: the lights move on when the player says so.
     if (cached == null) return;
     _early = (key: next.key, fromKey: np.key, cutAt: cut);

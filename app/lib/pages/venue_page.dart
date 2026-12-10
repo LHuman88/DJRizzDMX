@@ -197,7 +197,7 @@ class _VenuePageState extends State<VenuePage> {
       if (rig.hasFocusChannel(id)) {
         for (final a in rig.venue.aimTestPoints) {
           // Focus never uses the back wall behind the DJ.
-          if (FocusCalibrationPlan.isBackWall(a.id)) continue;
+          if (FocusCalibration.isBackWall(a.id)) continue;
           final aim = p.aimAt(a.point, limits: sel.limits);
           final hit = aim == null
               ? null

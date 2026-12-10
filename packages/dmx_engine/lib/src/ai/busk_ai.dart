@@ -261,8 +261,30 @@ class BuskDesignCache {
   final int maxEntries;
   final Map<String, Map<String, dynamic>> _entries = {};
 
-  static String keyFor(String trackKey, BuskBiases b, BuskRig rig) =>
-      '$trackKey#${b.signature.hashCode}#${rig.groupIds.join(',').hashCode}';
+  /// The key a design is saved under. [setup] describes everything else
+  /// the design depends on (the patch with its limits, placements, the
+  /// venue and group membership; see `RigController.designSetup`), so any
+  /// change there makes saved designs out of date.
+  static String keyFor(String trackKey, BuskBiases b, BuskRig rig,
+          {String setup = ''}) =>
+      '${staleKeyPrefix(trackKey, b, rig)}${stableHash(setup)}';
+
+  /// The part of [keyFor] shared by every design for this song, biases and
+  /// group ids, whatever the setup. A saved design with this prefix but
+  /// another setup is out of date: it can still play while a new one is
+  /// made.
+  static String staleKeyPrefix(String trackKey, BuskBiases b, BuskRig rig) =>
+      '$trackKey#${b.signature.hashCode}#${rig.groupIds.join(',').hashCode}#';
+
+  /// A 32-bit FNV-1a hash of [s] in hex, the same on every run and device.
+  static String stableHash(String s) {
+    var h = 0x811c9dc5;
+    for (final c in s.codeUnits) {
+      h ^= c;
+      h = (h * 0x01000193) & 0xffffffff;
+    }
+    return h.toRadixString(16).padLeft(8, '0');
+  }
 
   BuskDesign? get(String key, BuskRig rig) {
     final j = _entries.remove(key);
@@ -287,6 +309,15 @@ class BuskDesignCache {
   int get length => _entries.length;
 
   bool contains(String key) => _entries.containsKey(key);
+
+  /// The newest design whose key starts with [prefix] (an out-of-date one,
+  /// see [staleKeyPrefix]), or null.
+  BuskDesign? like(String prefix, BuskRig rig) {
+    for (final k in _entries.keys.toList().reversed) {
+      if (k.startsWith(prefix)) return get(k, rig);
+    }
+    return null;
+  }
 
   /// Forgets every design for [trackKey].
   void removeTrack(String trackKey) =>

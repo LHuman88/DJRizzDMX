@@ -392,8 +392,38 @@ class BuskController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Colours for a colour chase: the last few palette colours tapped.
-  final List<Rgb> _recentColors = [const Rgb(1, 0, 0), const Rgb(0, 0, 1)];
+  /// Colours for a colour chase, in order, picked by the operator.
+  List<Rgb> chaseColors = const [Rgb(1, 0, 0), Rgb(0, 0, 1)];
+
+  /// Sets the colour chase colours (at least two) and restarts any colour
+  /// chase running on the selection with them.
+  void setChaseColors(List<Rgb> colors) {
+    if (locked || colors.length < 2) return;
+    chaseColors = List.unmodifiable(colors);
+    final running = activeOnSelection(BuskEffectKind.colorChase);
+    if (running != null) {
+      final next = BuskEffect(
+        id: running.id,
+        kind: running.kind,
+        fixtureIds: running.fixtureIds,
+        together: running.together,
+        colors: chaseColors,
+      );
+      _effects = [for (final e in _effects) e.id == running.id ? next : e];
+      _send(next);
+    }
+    notifyListeners();
+  }
+
+  /// Speed of the intensity effects (Pulse, Chase, Hit, Sparkle) on top of
+  /// the FX speed master: ¼, ½, ×1, ×2 or ×4.
+  double intensitySpeed = 1;
+
+  void setIntensitySpeed(double v) {
+    if (locked) return;
+    intensitySpeed = v.clamp(0.25, 4.0);
+    _resendEffects();
+  }
 
   bool _canDo(String fixtureId, BuskEffectFamily family) {
     if (family != BuskEffectFamily.position) return true;
@@ -408,7 +438,10 @@ class BuskController extends ChangeNotifier {
   /// The engine spec for [e] at the current speed masters.
   EffectSpec specFor(BuskEffect e) {
     var spec = e.kind.baseSpec;
-    final rate = (speed * _energySpeed).clamp(0.125, 8.0);
+    final family = e.kind.family == BuskEffectFamily.intensity
+        ? intensitySpeed
+        : 1.0;
+    final rate = (speed * _energySpeed * family).clamp(0.125, 8.0);
     spec = spec.copyWith(cycleBeats: spec.cycleBeats / rate);
     if (e.kind == BuskEffectKind.colorChase && e.colors.length >= 2) {
       spec = spec.copyWith(palette: e.colors);
@@ -487,7 +520,9 @@ class BuskController extends ChangeNotifier {
       kind: kind,
       fixtureIds: ids,
       together: together ?? spread == 0,
-      colors: colors ?? List.of(_recentColors),
+      colors:
+          colors ??
+          (kind == BuskEffectKind.colorChase ? chaseColors : const []),
     );
     _effects = [..._effects, effect];
     _send(effect);
@@ -554,8 +589,6 @@ class BuskController extends ChangeNotifier {
   /// it. Fixtures that are dark come up to full so the colour shows.
   void setColor(Rgb color) {
     if (locked) return;
-    _recentColors.add(color);
-    if (_recentColors.length > 4) _recentColors.removeAt(0);
     _fire(() {
       final ids = selectedFixtures;
       for (final id in ids) {
@@ -603,6 +636,92 @@ class BuskController extends ChangeNotifier {
       rig.setPanTilt(ids[i], pan, tilt);
     }
     notifyListeners();
+  }
+
+  /// Aims the movers in the selection at [point] in the venue (a room
+  /// point the operator set up on the Venue page). Fixtures without a
+  /// placement, or that can't reach it, stay where they are. Returns how
+  /// many moved.
+  int aimAt(Vec3 point) {
+    if (locked) return 0;
+    var n = 0;
+    for (final id in selectedFixtures) {
+      if (_canDo(id, BuskEffectFamily.position) && rig.aimAt(id, point)) n++;
+    }
+    notifyListeners();
+    return n;
+  }
+
+  // ---- Special effects ----
+
+  /// Special effects running now: effect id to the engine effect ids of
+  /// its layers and the fixtures it runs on.
+  final Map<String, ({List<String> runIds, List<String> fixtureIds})> _special =
+      {};
+
+  /// True when special effect [id] runs on any of the selection.
+  bool specialOnSelection(String id) {
+    final r = _special[id];
+    if (r == null) return false;
+    final sel = selectedFixtures.toSet();
+    return r.fixtureIds.any(sel.contains);
+  }
+
+  bool specialRunning(String id) => _special.containsKey(id);
+
+  /// Starts [fx] on the selection (or stops it if it runs there).
+  void toggleSpecial(SpecialEffect fx) {
+    if (locked) return;
+    if (specialOnSelection(fx.id)) {
+      stopSpecial(fx.id);
+      return;
+    }
+    _fire(() => startSpecial(fx));
+  }
+
+  /// Runs every layer of [fx] on the selected fixtures (movement layers on
+  /// the movers only), replacing a run of the same effect. Returns false
+  /// when nothing in the selection can run it.
+  bool startSpecial(SpecialEffect fx, {Iterable<String>? fixtureIds}) {
+    stopSpecial(fx.id, notify: false);
+    final ids = List.of(fixtureIds ?? selectedFixtures);
+    if (ids.isEmpty) return false;
+    final runIds = <String>[];
+    for (final (i, layer) in fx.layers.indexed) {
+      final on = layer.attribute == EffectAttribute.position
+          ? [
+              for (final id in ids)
+                if (_canDo(id, BuskEffectFamily.position)) id,
+            ]
+          : ids;
+      if (on.isEmpty) continue;
+      final runId = 'busk:sfx:${fx.id}:$i';
+      rig.engine.send(
+        StartEffect(
+          runId,
+          on,
+          layer,
+          travelDeg: {
+            for (final id in on)
+              if (rig.entry(id) case final p?) id: rig.travelDeg(p),
+          },
+        ),
+      );
+      runIds.add(runId);
+    }
+    if (runIds.isEmpty) return false;
+    _special[fx.id] = (runIds: runIds, fixtureIds: ids);
+    notifyListeners();
+    return true;
+  }
+
+  void stopSpecial(String id, {bool notify = true}) {
+    final r = _special.remove(id);
+    if (r == null) return;
+    for (final runId in r.runIds) {
+      rig.engine.send(StopEffect(runId));
+    }
+    if (notify) notifyListeners();
   }
 
   void recallLook(String sceneId) {
@@ -697,6 +816,7 @@ class BuskController extends ChangeNotifier {
   /// Every effect (busk and group), flash, strobe and group master off.
   void _clearLive() {
     _effects = [];
+    _special.clear();
     rig.stopAllEffects();
     _flash.clear();
     _strobeHeld = false;

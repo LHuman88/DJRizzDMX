@@ -15,6 +15,8 @@ class AutoFocusFixture {
   });
 
   final FixturePlacement placement;
+
+  /// The fixture's focus calibration table.
   final FocusModel model;
 
   /// Off while the user is focusing by hand (calibration), or when they
@@ -99,7 +101,8 @@ class AutoFocusRig {
       return last == null ? s : _withFocus(s, optics, last.focus);
     }
     final state = optics.read(s);
-    final f = setup.model.predict(hit.distance, state);
+    final f =
+        setup.model.predict(hit.distance, state, narrowEnd: optics.narrowZoom);
     if (f == null) return s;
     final focus = (f + setup.trim).clamp(0.0, 1.0);
     readings[fixture.id] = AutoFocusReading(

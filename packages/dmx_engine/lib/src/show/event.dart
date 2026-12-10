@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import '../engine/commands.dart';
+import '../ai/special_effect.dart';
 import '../effects/effect_library.dart';
 import '../engine/engine_host.dart';
 import '../groups/group.dart';
@@ -117,6 +118,7 @@ class ShowEvent {
     this.scenes = const [],
     this.groups = const [],
     this.effects = const [],
+    this.specialEffects = const [],
     this.extensions = const {},
   })  : id = id ?? newId(),
         createdAt = (createdAt ?? DateTime.now()).toUtc(),
@@ -139,6 +141,9 @@ class ShowEvent {
   /// saved).
   final List<EffectPreset> effects;
 
+  /// Special effects made with the AI effect generator, by name.
+  final List<SpecialEffect> specialEffects;
+
   /// Data this version doesn't understand, kept as-is so saving a file
   /// from a newer minor version (or a plug-in) doesn't lose it.
   final Map<String, dynamic> extensions;
@@ -157,6 +162,7 @@ class ShowEvent {
     List<Scene>? scenes,
     List<FixtureGroup>? groups,
     List<EffectPreset>? effects,
+    List<SpecialEffect>? specialEffects,
   }) =>
       ShowEvent(
         id: id ?? this.id,
@@ -170,6 +176,7 @@ class ShowEvent {
         scenes: scenes ?? this.scenes,
         groups: groups ?? this.groups,
         effects: effects ?? this.effects,
+        specialEffects: specialEffects ?? this.specialEffects,
         extensions: extensions,
       );
 
@@ -194,7 +201,10 @@ const eventFileFormat = 'djrizzdmx.event';
 /// * 2: fixtures may carry pan/tilt `limits`. Nothing else changed, so
 ///   schema 1 files upgrade as they are; the bump makes an older app refuse
 ///   a file with limits rather than drop them without a word.
-const eventSchemaVersion = 2;
+/// * 3: limits may carry a `tiltCurve` (tilt limits that depend on pan).
+///   Schema 2 files upgrade as they are; the bump makes an older app refuse
+///   a file rather than drop the curve and let a head tilt into the crowd.
+const eventSchemaVersion = 3;
 
 /// Something wrong with an event file. [path] points at the bad field.
 class EventFileException implements Exception {
@@ -230,11 +240,16 @@ class EventCodec {
   /// Migration steps by the version they upgrade from.
   static const Map<int, EventMigration> defaultMigrations = {
     1: _from1,
+    2: _from2,
   };
 
   /// Schema 1 → 2: limits are new and optional, so nothing to convert.
   static Map<String, dynamic> _from1(Map<String, dynamic> json) =>
       {...json, 'schemaVersion': 2};
+
+  /// Schema 2 → 3: tilt curves are new and optional, so nothing to convert.
+  static Map<String, dynamic> _from2(Map<String, dynamic> json) =>
+      {...json, 'schemaVersion': 3};
 
   final String appVersion;
   final Map<int, EventMigration> migrations;
@@ -261,6 +276,8 @@ class EventCodec {
           'groups': [for (final g in e.groups) g.toJson()],
         if (e.effects.isNotEmpty)
           'effects': [for (final p in e.effects) p.toJson()],
+        if (e.specialEffects.isNotEmpty)
+          'specialEffects': [for (final s in e.specialEffects) s.toJson()],
       };
 
   ShowEvent decode(String text) {
@@ -317,6 +334,7 @@ class EventCodec {
     'scenes',
     'groups',
     'effects',
+    'specialEffects',
   };
 
   ShowEvent fromJson(Map<String, dynamic> raw) {
@@ -356,6 +374,13 @@ class EventCodec {
       effects.add(field(
           'effects[$i]', () => EffectPreset.fromJson(rawEffects[i] as Map)));
     }
+    final special = <SpecialEffect>[];
+    final rawSpecial =
+        field('specialEffects', () => (json['specialEffects'] as List?) ?? []);
+    for (var i = 0; i < rawSpecial.length; i++) {
+      special.add(field('specialEffects[$i]',
+          () => SpecialEffect.fromJson(rawSpecial[i] as Map)));
+    }
     return ShowEvent(
       id: field('id', () => json['id'] as String),
       name: field('name', () => json['name'] as String),
@@ -378,6 +403,7 @@ class EventCodec {
       scenes: scenes,
       groups: groups,
       effects: effects,
+      specialEffects: special,
       extensions: {
         for (final e in json.entries)
           if (!_known.contains(e.key)) e.key: e.value,
