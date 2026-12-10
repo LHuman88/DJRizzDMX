@@ -152,7 +152,7 @@ void main() {
       const codec = EventCodec();
       final v1 = {...codec.toJson(ShowEvent(name: 'Old')), 'schemaVersion': 1};
       expect(codec.fromJson(v1).name, 'Old');
-      expect(eventSchemaVersion, 2);
+      expect(eventSchemaVersion, 3);
     });
   });
 }

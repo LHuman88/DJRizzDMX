@@ -15,15 +15,14 @@ import 'pages/busk_page.dart';
 import 'pages/control_page.dart';
 import 'pages/event_page.dart';
 import 'pages/groups_page.dart';
-import 'pages/music_page.dart';
 import 'pages/output_page.dart';
 import 'pages/patch_page.dart';
 import 'pages/venue_page.dart';
 import 'rig_controller.dart';
 import 'settings/app_settings.dart';
 
-/// App shell: control, groups, patch, venue, music, event and output pages, with blackout always
-/// in reach.
+/// App shell: control, busk (with music and AI Busk), groups, patch,
+/// venue, event and output pages, with blackout always in reach.
 class HomePage extends StatefulWidget {
   const HomePage({
     super.key,
@@ -81,7 +80,6 @@ class _HomePageState extends State<HomePage> {
     (Icons.workspaces_outline, 'Groups'),
     (Icons.cable, 'Patch'),
     (Icons.map_outlined, 'Venue'),
-    (Icons.graphic_eq, 'Music'),
     (Icons.event_note, 'Event'),
     (Icons.settings_input_antenna, 'Output'),
   ];
@@ -255,18 +253,19 @@ class _HomePageState extends State<HomePage> {
         selectedId: _selectedId,
         onSelect: (id) => setState(() => _selectedId = id),
       ),
-      1 => BuskPage(rig: rig, busk: busk),
-      2 => GroupsPage(key: ValueKey('groups:${rig.eventId}'), rig: rig),
-      3 => PatchPage(key: ValueKey(rig.eventId), rig: rig),
-      4 => VenuePage(rig: rig),
-      5 => MusicPage(
+      1 => BuskPage(
+        rig: rig,
+        busk: busk,
         music: music,
-        busk: aiBusk,
+        ai: aiBusk,
         settings: settings,
         prep: _prep,
         songsFolder: _songsFolder,
       ),
-      6 => EventPage(rig: rig, session: session),
+      2 => GroupsPage(key: ValueKey('groups:${rig.eventId}'), rig: rig),
+      3 => PatchPage(key: ValueKey(rig.eventId), rig: rig, settings: settings),
+      4 => VenuePage(rig: rig),
+      5 => EventPage(rig: rig, session: session),
       _ => OutputPage(rig: rig, highlightId: _selectedId),
     };
     return LayoutBuilder(

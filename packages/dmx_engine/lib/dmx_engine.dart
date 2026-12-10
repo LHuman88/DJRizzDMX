@@ -8,6 +8,7 @@ export 'src/ai/busk_design.dart';
 export 'src/ai/busk_fit.dart';
 export 'src/ai/busk_player.dart';
 export 'src/ai/busk_rig.dart';
+export 'src/ai/special_effect.dart';
 export 'src/busk/busk.dart';
 export 'src/effects/effect.dart';
 export 'src/effects/effect_layer.dart';

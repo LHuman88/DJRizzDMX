@@ -796,6 +796,7 @@ class EffectEditor extends StatelessWidget {
     MotionShape.figure8 => 'Figure-8',
     MotionShape.panSweep => 'Pan sweep',
     MotionShape.tiltSweep => 'Tilt sweep',
+    MotionShape.path => 'Custom path',
     EffectOrder.forward => 'Group order',
     EffectOrder.reverse => 'Reverse',
     EffectOrder.centerOut => 'Centre out',

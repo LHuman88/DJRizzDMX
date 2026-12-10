@@ -7,7 +7,7 @@ import '../widgets/step_slider.dart';
 
 /// Opens focus calibration for fixture [fixtureId]. With [target] (a point
 /// in the venue, e.g. tapped in the 3D view) the head is aimed there first,
-/// so a sharp focus can be saved for that throw straight away.
+/// so a row can be captured for that throw straight away.
 ///
 /// While the sheet is open, auto focus leaves this fixture alone and the
 /// focus slider drives it by hand. Closing hands focus back to auto focus.
@@ -22,14 +22,7 @@ Future<void> showFocusCalibration(
   if (!rig.hasFocusChannel(fixtureId)) return;
   rig.beginHandFocus(fixtureId);
   if (target != null) rig.aimAt(fixtureId, target);
-  // Start from the model's best guess for where the beam is now.
-  final hit = rig.beamHit(fixtureId);
-  final guess = hit == null
-      ? null
-      : rig
-            .focusModel(fixtureId)
-            .predict(hit.distance, rig.manualOptics(fixtureId));
-  if (guess != null) rig.setFocus(fixtureId, guess);
+  _focusAtGuess(rig, fixtureId);
   if ((rig.manual(fixtureId).intensity ?? 0) <= 0) {
     rig.setIntensity(fixtureId, 1);
   }
@@ -53,8 +46,22 @@ Future<void> showFocusCalibration(
   }
 }
 
-/// Guided focus calibration for one fixture: the steps still to do, a fine
-/// focus control, "Sharp: save" and the points measured so far.
+/// Sets focus to what the table says for where the beam lands now.
+void _focusAtGuess(RigController rig, String id) {
+  final hit = rig.beamHit(id);
+  final o = rig.focusOptics(id);
+  if (hit == null || o == null) return;
+  final guess = rig
+      .focusModel(id)
+      .predict(hit.distance, rig.manualOptics(id), narrowEnd: o.narrowZoom);
+  if (guess != null) rig.setFocus(id, guess);
+}
+
+/// Focus calibration for one fixture, as tables entered by hand: open-beam
+/// rows (throw distance and focus) at zoom narrow and, for fixtures that
+/// zoom, at zoom wide; and one offset per gobo wheel and prism. Each row
+/// can be typed in, or captured from where the beam lands and the focus
+/// set now.
 class FocusCalibrationPanel extends StatefulWidget {
   const FocusCalibrationPanel({
     super.key,
@@ -77,9 +84,6 @@ class FocusCalibrationPanel extends StatefulWidget {
 
 class _FocusCalibrationPanelState extends State<FocusCalibrationPanel> {
   final _distance = TextEditingController();
-
-  /// The aim point picked for the next calibration point (null: wherever
-  /// the head points now).
   late String? _aimId = widget.aimPointId;
 
   RigController get rig => widget.rig;
@@ -95,57 +99,67 @@ class _FocusCalibrationPanelState extends State<FocusCalibrationPanel> {
       ScaffoldMessenger.maybeOf(context)
           ?.showSnackBar(SnackBar(content: Text(text)));
 
-  /// Aim points to calibrate against: every aim point but the back wall.
+  /// Aim points to focus against: every aim point but the back wall.
   List<AimPoint> get _aimPoints => [
     for (final a in rig.venue.aimTestPoints)
-      if (!FocusCalibrationPlan.isBackWall(a.id)) a,
+      if (!FocusCalibration.isBackWall(a.id)) a,
   ];
 
-  /// Puts the beam setup [optics] in (zoom, gobo, prism, frost), aims at
-  /// the picked point and starts focus at the model's guess.
-  void _apply(OpticalState optics, {String? aimId}) {
-    final aim = _aimPoints.where((a) => a.id == aimId).firstOrNull;
-    final reached = rig.prepareFocusStep(
-      id,
-      FocusCalibrationStep(
-        id: 'point',
-        title: '',
-        why: '',
-        zoom: optics.zoom,
-        inBeam: optics.elements.keys.toList(),
-        throwRank: 0,
-        target: aim,
-      ),
-    );
-    final hit = rig.beamHit(id);
-    final guess = hit == null
-        ? null
-        : rig.focusModel(id).predict(hit.distance, rig.manualOptics(id));
-    if (guess != null) rig.setFocus(id, guess);
-    if (!reached && aim != null) {
-      _say('${rig.entry(id)?.label} cannot reach ${aim.label}');
-    }
+  /// The hand-measured throw when the fixture isn't placed, in metres.
+  double? get _measured {
+    final ft = double.tryParse(_distance.text.trim());
+    return ft == null || ft <= 0 ? null : fromFeet(ft);
   }
 
-  void _save() {
-    double? measured;
-    if (rig.placement(id) == null) {
-      final ft = double.tryParse(_distance.text.trim());
-      if (ft == null || ft <= 0) {
-        _say('Type the measured throw distance first');
-        return;
-      }
-      measured = fromFeet(ft);
+  double? get _throwNow =>
+      rig.placement(id) == null ? _measured : rig.beamHit(id)?.distance;
+
+  void _capture(FocusZoom zoom) {
+    if (rig.placement(id) == null && _measured == null) {
+      _say('Type the measured throw distance first');
+      return;
     }
-    final aim = _aimPoints.where((a) => a.id == _aimId).firstOrNull;
-    final p = rig.saveFocusPoint(id, distance: measured, label: aim?.label);
-    if (p == null) {
+    final row = rig.captureFocusRow(id, zoom, distance: _measured);
+    if (row == null) {
       _say('The beam is not landing on a surface of the venue');
       return;
     }
     _say(
-      'Saved: sharp at ${toFeet(p.distance).toStringAsFixed(1)} '
-      '$lengthUnit (${p.label})',
+      'Added: sharp at ${toFeet(row.distance).toStringAsFixed(1)} '
+      '$lengthUnit, focus ${_dmx(row.focus)}',
+    );
+  }
+
+  /// Sets [element]'s offset to what makes the focus now sharp at the
+  /// throw now, given the open-beam table.
+  void _captureOffset(FocusOptics optics, OpticalElement element) {
+    final d = _throwNow;
+    final model = rig.focusModel(id);
+    if (d == null) {
+      _say('No throw distance: aim the beam at the venue or type it');
+      return;
+    }
+    final now = rig.manualOptics(id);
+    final base = model
+        .withOffset(element.id, null)
+        .predict(
+          d,
+          OpticalState(
+            zoom: now.zoom,
+            elements: {
+              for (final e in now.elements.entries)
+                if (e.key != element.id) e.key: e.value,
+            },
+          ),
+          narrowEnd: optics.narrowZoom,
+        );
+    if (base == null) {
+      _say('Fill in the open-beam table first');
+      return;
+    }
+    rig.setFocusModel(
+      id,
+      model.withOffset(element.id, rig.manualFocus(id) - base),
     );
   }
 
@@ -162,7 +176,7 @@ class _FocusCalibrationPanelState extends State<FocusCalibrationPanel> {
         final theme = Theme.of(context);
         final model = rig.focusModel(id);
         final placed = rig.placement(id) != null;
-        final need = FocusModel.minPoints - model.points.length;
+        final zooms = optics.zoomChannel != null;
         return SingleChildScrollView(
           key: Key('focus-cal:$id'),
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
@@ -175,54 +189,38 @@ class _FocusCalibrationPanelState extends State<FocusCalibrationPanel> {
               ),
               const SizedBox(height: 4),
               Text(
-                'Add calibration points: pick an aim point, pick the beam, '
-                'turn focus until the edge (or gobo) is crisp, and save. '
-                'At least ${FocusModel.minPoints} points at different '
-                'distances are needed; more (other zooms, gobos, prisms) '
-                'make it better. Focus is learnt against throw distance, so '
-                'it works in every venue.',
+                'Type the focus that is sharp at each throw distance, or aim '
+                'the beam, focus by eye and press Capture. Fill in the open '
+                'beam (no gobo, no prism)${zooms ? ' at zoom narrow and wide' : ''}'
+                ', then an offset for each gobo wheel and prism. Between '
+                'rows focus follows distance; one row is a fixed focus. '
+                'Tables are kept with this fixture, so they work in every venue.',
                 style: theme.textTheme.bodySmall,
               ),
               const SizedBox(height: 12),
               _status(context, model, placed),
               const SizedBox(height: 16),
-              Text(
-                need > 0
-                    ? 'Add point ${model.points.length + 1} '
-                          '($need more needed)'
-                    : 'Add a point (optional)',
-                key: Key('focus-add:$id'),
-                style: theme.textTheme.titleMedium,
-              ),
-              const SizedBox(height: 8),
-              if (placed) ...[
-                Text('1. Aim at', style: theme.textTheme.labelLarge),
-                const SizedBox(height: 4),
-                _aimChips(context),
-                const SizedBox(height: 12),
-              ],
-              Text(
-                placed ? '2. Beam' : '1. Beam',
-                style: theme.textTheme.labelLarge,
-              ),
-              const SizedBox(height: 4),
+              Text('Set the beam', style: theme.textTheme.titleMedium),
+              const SizedBox(height: 6),
+              if (placed) ...[_aimChips(context), const SizedBox(height: 8)],
               _beamChips(context, optics),
-              const SizedBox(height: 12),
-              Text(
-                placed ? '3. Focus until sharp' : '2. Focus until sharp',
-                style: theme.textTheme.labelLarge,
-              ),
-              _focusControls(context, optics, model, placed),
               const SizedBox(height: 8),
-              FilledButton.icon(
-                key: Key('focus-save:$id'),
-                icon: const Icon(Icons.center_focus_strong),
-                label: const Text('Sharp: save point'),
-                onPressed: _save,
-              ),
+              _focusControls(context, optics, model, placed),
               const SizedBox(height: 16),
-              ..._points(context, model, optics),
-              if (model.isEmpty) ..._copyFrom(context),
+              _table(
+                context,
+                model,
+                FocusZoom.narrow,
+                zooms ? 'Open beam, zoom narrow' : 'Open beam',
+              ),
+              if (zooms) ...[
+                const SizedBox(height: 12),
+                _table(context, model, FocusZoom.wide, 'Open beam, zoom wide'),
+              ],
+              const SizedBox(height: 16),
+              _offsets(context, model, optics),
+              const SizedBox(height: 16),
+              ..._copyFrom(context, model),
             ],
           ),
         );
@@ -230,137 +228,10 @@ class _FocusCalibrationPanelState extends State<FocusCalibrationPanel> {
     );
   }
 
-  Widget _aimChips(BuildContext context) {
-    final p = rig.placement(id)!;
-    final limits = rig.entry(id)?.limits ?? PanTiltLimits.none;
-    return Wrap(
-      spacing: 6,
-      runSpacing: 6,
-      children: [
-        ChoiceChip(
-          key: Key('focus-aim:$id:now'),
-          label: const Text('Where it points now'),
-          selected: _aimId == null,
-          onSelected: (_) => setState(() => _aimId = null),
-        ),
-        for (final a in _aimPoints)
-          () {
-            final aim = p.aimAt(a.point, limits: limits);
-            final hit = aim == null
-                ? null
-                : rig.venue.throwTo(
-                    p.position,
-                    p.beamDirection(aim.pan, aim.tilt),
-                  );
-            return ChoiceChip(
-              key: Key('focus-aim:$id:${a.id}'),
-              label: Text(
-                hit == null
-                    ? a.label
-                    : '${a.label} · '
-                          '${toFeet(hit.distance).toStringAsFixed(0)} '
-                          '$lengthUnit',
-              ),
-              selected: _aimId == a.id,
-              onSelected: hit == null
-                  ? null
-                  : (_) {
-                      setState(() => _aimId = a.id);
-                      _apply(rig.manualOptics(id), aimId: a.id);
-                    },
-            );
-          }(),
-      ],
-    );
-  }
-
-  Widget _beamChips(BuildContext context, FocusOptics optics) {
-    final now = rig.manualOptics(id);
-    final inBeam = {
-      for (final e in now.elements.entries)
-        if (e.value > 0.05) e.key,
-    };
-    final gobos = optics.elements
-        .where((e) => e.kind == OpticalElementKind.gobo)
-        .toList();
-    final prisms = optics.elements
-        .where((e) => e.kind == OpticalElementKind.prism)
-        .toList();
-    final frosts = optics.elements
-        .where((e) => e.kind == OpticalElementKind.frost)
-        .toList();
-    void set(Set<String> elements, {double? zoom}) => _apply(
-      OpticalState(
-        zoom: zoom ?? now.zoom,
-        elements: {for (final e in elements) e: 1.0},
-      ),
-      aimId: null,
-    );
-    final goboIn = gobos.where((g) => inBeam.contains(g.id)).firstOrNull;
-    final prismIn = prisms.where((g) => inBeam.contains(g.id)).firstOrNull;
-    Set<String> without(Iterable<OpticalElement> group) =>
-        inBeam.difference({for (final g in group) g.id});
-    return Wrap(
-      spacing: 6,
-      runSpacing: 6,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        ChoiceChip(
-          key: Key('focus-beam:$id:open'),
-          label: const Text('Open'),
-          selected: goboIn == null,
-          onSelected: (_) => set(without(gobos)),
-        ),
-        for (final g in gobos)
-          ChoiceChip(
-            key: Key('focus-beam:$id:${g.id}'),
-            label: Text(gobos.length == 1 ? 'Gobo' : g.label),
-            selected: goboIn == g,
-            onSelected: (_) => set({...without(gobos), g.id}),
-          ),
-        if (prisms.isNotEmpty) const SizedBox(width: 12),
-        for (final pr in prisms)
-          FilterChip(
-            key: Key('focus-beam:$id:${pr.id}'),
-            label: Text(prisms.length == 1 ? 'Prism' : pr.label),
-            selected: prismIn == pr,
-            onSelected: (on) => set({...without(prisms), if (on) pr.id}),
-          ),
-        for (final f in frosts)
-          FilterChip(
-            key: Key('focus-beam:$id:${f.id}'),
-            label: Text(f.label),
-            selected: inBeam.contains(f.id),
-            onSelected: (on) => set({
-              ...without([f]),
-              if (on) f.id,
-            }),
-          ),
-        if (optics.zoomChannel != null) ...[
-          const SizedBox(width: 12),
-          ChoiceChip(
-            key: Key('focus-beam:$id:narrow'),
-            label: const Text('Zoom narrow'),
-            selected: (now.zoom - optics.narrowZoom).abs() < 0.02,
-            onSelected: (_) => set(inBeam, zoom: optics.narrowZoom),
-          ),
-          ChoiceChip(
-            key: Key('focus-beam:$id:wide'),
-            label: const Text('Zoom wide'),
-            selected: (now.zoom - (1 - optics.narrowZoom)).abs() < 0.02,
-            onSelected: (_) => set(inBeam, zoom: 1 - optics.narrowZoom),
-          ),
-        ],
-      ],
-    );
-  }
-
   Widget _status(BuildContext context, FocusModel model, bool placed) {
     final theme = Theme.of(context);
     final cal = rig.calibrationOf(id);
     final hit = rig.beamHit(id);
-    final range = model.throwRange;
-    final err = (model.rmsError * 255).round();
     final lines = <String>[
       if (!placed)
         'Not placed in the venue: measure each throw with a tape and type it '
@@ -371,21 +242,11 @@ class _FocusCalibrationPanelState extends State<FocusCalibrationPanel> {
         'Beam lands on ${hit.name}, '
             '${toFeet(hit.distance).toStringAsFixed(1)} $lengthUnit away'
             '${widget.targetLabel == null ? '' : ' (${widget.targetLabel})'}.',
-      if (model.isEmpty)
-        'Not calibrated yet.'
-      else if (!model.isReady)
-        '${model.points.length} point saved; add '
-            '${FocusModel.minPoints - model.points.length} more at a '
-            'different distance to turn on auto focus.'
-      else if (model.throwRange case final r? when r.max / r.min < 1.3)
-        'All points are at about the same distance: add one nearer or '
-            'farther so focus can follow distance.'
+      if (!model.isReady)
+        'No open-beam rows yet: add one to turn on auto focus.'
       else
-        '${model.points.length} point${model.points.length == 1 ? '' : 's'}'
-            '${range == null ? '' : ', ${toFeet(range.min).toStringAsFixed(0)}–'
-                      '${toFeet(range.max).toStringAsFixed(0)} $lengthUnit'}'
-            '${model.coverage.isEmpty ? '' : '; follows ${model.coverage.map((c) => _elementName(c)).join(', ')}'}'
-            '${model.points.length > 2 ? (err < 1 ? '; fits every point' : '; fit error about $err DMX') : ''}.',
+        '${model.rowCount} open-beam row${model.rowCount == 1 ? '' : 's'}, '
+            '${model.offsets.length} offset${model.offsets.length == 1 ? '' : 's'}.',
     ];
     return Container(
       padding: const EdgeInsets.all(12),
@@ -396,7 +257,7 @@ class _FocusCalibrationPanelState extends State<FocusCalibrationPanel> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          for (final l in lines) Text(l, key: Key('focus-status:$id:$l')),
+          for (final l in lines) Text(l),
           if (cal != null && model.isReady) ...[
             const SizedBox(height: 4),
             Row(
@@ -434,6 +295,115 @@ class _FocusCalibrationPanelState extends State<FocusCalibrationPanel> {
     );
   }
 
+  Widget _aimChips(BuildContext context) {
+    final p = rig.placement(id)!;
+    final limits = rig.entry(id)?.limits ?? PanTiltLimits.none;
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        for (final a in _aimPoints)
+          () {
+            final aim = p.aimAt(a.point, limits: limits);
+            final hit = aim == null
+                ? null
+                : rig.venue.throwTo(
+                    p.position,
+                    p.beamDirection(aim.pan, aim.tilt),
+                  );
+            return ChoiceChip(
+              key: Key('focus-aim:$id:${a.id}'),
+              label: Text(
+                hit == null
+                    ? a.label
+                    : '${a.label} · '
+                          '${toFeet(hit.distance).toStringAsFixed(0)} '
+                          '$lengthUnit',
+              ),
+              selected: _aimId == a.id,
+              onSelected: hit == null
+                  ? null
+                  : (_) {
+                      setState(() => _aimId = a.id);
+                      rig.aimAt(id, a.point);
+                      _focusAtGuess(rig, id);
+                    },
+            );
+          }(),
+      ],
+    );
+  }
+
+  Widget _beamChips(BuildContext context, FocusOptics optics) {
+    final now = rig.manualOptics(id);
+    final inBeam = {
+      for (final e in now.elements.entries)
+        if (e.value > 0.05) e.key,
+    };
+    final gobos = [
+      for (final e in optics.elements)
+        if (e.kind == OpticalElementKind.gobo) e,
+    ];
+    final prisms = [
+      for (final e in optics.elements)
+        if (e.kind == OpticalElementKind.prism) e,
+    ];
+    void set(Set<String> elements, {double? zoom}) {
+      rig.setFocusBeam(id, zoom: zoom, inBeam: elements);
+      _focusAtGuess(rig, id);
+    }
+
+    final goboIn = gobos.where((g) => inBeam.contains(g.id)).firstOrNull;
+    final prismIn = prisms.where((g) => inBeam.contains(g.id)).firstOrNull;
+    Set<String> without(Iterable<OpticalElement> group) =>
+        inBeam.difference({for (final g in group) g.id});
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        ChoiceChip(
+          key: Key('focus-beam:$id:open'),
+          label: const Text('Open'),
+          selected: goboIn == null && prismIn == null,
+          onSelected: (_) => set(const {}),
+        ),
+        for (final g in gobos)
+          ChoiceChip(
+            key: Key('focus-beam:$id:${g.id}'),
+            label: Text(gobos.length == 1 ? 'Gobo' : g.label),
+            selected: goboIn == g,
+            onSelected: (_) => set({...without(gobos), g.id}),
+          ),
+        if (prisms.isNotEmpty) const SizedBox(width: 12),
+        for (final pr in prisms)
+          FilterChip(
+            key: Key('focus-beam:$id:${pr.id}'),
+            label: Text(prisms.length == 1 ? 'Prism' : pr.label),
+            selected: prismIn == pr,
+            onSelected: (on) => set({...without(prisms), if (on) pr.id}),
+          ),
+        if (optics.zoomChannel != null) ...[
+          const SizedBox(width: 12),
+          ChoiceChip(
+            key: Key('focus-beam:$id:narrow'),
+            label: const Text('Zoom narrow'),
+            selected: (now.zoom - optics.narrowZoom).abs() < 0.02,
+            onSelected: (_) => set(inBeam, zoom: optics.narrowZoom),
+          ),
+          ChoiceChip(
+            key: Key('focus-beam:$id:wide'),
+            label: const Text('Zoom wide'),
+            selected: (now.zoom - (1 - optics.narrowZoom)).abs() < 0.02,
+            onSelected: (_) => set(inBeam, zoom: 1 - optics.narrowZoom),
+          ),
+        ],
+      ],
+    );
+  }
+
+  String _dmx(double v) => (v * 255).toStringAsFixed(v * 255 % 1 == 0 ? 0 : 1);
+
   Widget _focusControls(
     BuildContext context,
     FocusOptics optics,
@@ -442,18 +412,13 @@ class _FocusCalibrationPanelState extends State<FocusCalibrationPanel> {
   ) {
     final theme = Theme.of(context);
     final focus = rig.manualFocus(id);
-    final hit = rig.beamHit(id);
+    final d = _throwNow;
     final now = rig.manualOptics(id);
-    final suggestion = hit == null ? null : model.predict(hit.distance, now);
-    final unmeasured = model.unmeasured(now);
-    String dmx(double v) {
-      if (!optics.focusHasFine) return '${(v * 255).round()}';
-      final v16 = (v * 65535).round();
-      return '${v16 >> 8}/${v16 & 0xff}';
-    }
-
+    final suggestion = d == null
+        ? null
+        : model.predict(d, now, narrowEnd: optics.narrowZoom);
+    final unmeasured = model.isReady ? model.unmeasured(now) : const <String>{};
     final zoomKey = optics.zoomChannel;
-    final zoom = now.zoom;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -462,7 +427,7 @@ class _FocusCalibrationPanelState extends State<FocusCalibrationPanel> {
             SizedBox(
               width: 110,
               child: Text(
-                'Focus ${dmx(focus)}',
+                'Focus ${_dmx(focus)}',
                 key: Key('focus-value:$id'),
                 style: theme.textTheme.titleMedium,
               ),
@@ -483,22 +448,14 @@ class _FocusCalibrationPanelState extends State<FocusCalibrationPanel> {
             children: [
               SizedBox(
                 width: 110,
-                child: Text('Zoom ${(zoom * 100).round()}%'),
+                child: Text('Zoom ${(now.zoom * 100).round()}%'),
               ),
               Expanded(
                 child: StepSlider(
                   id: 'focus-zoom:$id',
-                  value: zoom,
+                  value: now.zoom,
                   step: 1 / 255,
-                  onChanged: (v) {
-                    final b = optics.setup(v, now.elements.keys);
-                    rig.setRaw(
-                      id,
-                      zoomKey,
-                      b.channels[zoomKey]!,
-                      fine: b.fine[zoomKey],
-                    );
-                  },
+                  onChanged: (v) => rig.setFocusBeam(id, zoom: v),
                 ),
               ),
             ],
@@ -508,142 +465,345 @@ class _FocusCalibrationPanelState extends State<FocusCalibrationPanel> {
           runSpacing: 4,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Text(
-              now.elements.isEmpty
-                  ? 'In the beam: nothing (open)'
-                  : 'In the beam: ${now.elements.keys.map(_elementName).join(', ')}',
-              style: theme.textTheme.bodySmall,
-            ),
             if (suggestion != null)
               TextButton(
                 key: Key('focus-suggest:$id'),
                 onPressed: () => rig.setFocus(id, suggestion),
-                child: Text('Model says ${dmx(suggestion)}'),
+                child: Text('Table says ${_dmx(suggestion)}'),
               ),
-            if (unmeasured.isNotEmpty && !model.isEmpty)
+            if (unmeasured.isNotEmpty)
               Text(
-                'Not measured yet: ${unmeasured.map(_elementName).join(', ')}',
+                'No offset yet for: '
+                '${unmeasured.map((e) => optics.element(e)?.label ?? e).join(', ')}',
                 style: theme.textTheme.bodySmall?.copyWith(color: Colors.amber),
               ),
           ],
         ),
         if (!placed)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: TextField(
-              key: Key('focus-distance:$id'),
-              controller: _distance,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              decoration: const InputDecoration(
-                labelText: 'Measured throw ($lengthUnit)',
-                helperText: 'From the head to where the beam lands',
-                isDense: true,
-              ),
+          TextField(
+            key: Key('focus-distance:$id'),
+            controller: _distance,
+            onChanged: (_) => setState(() {}),
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(
+              labelText: 'Measured throw ($lengthUnit)',
+              helperText: 'From the head to where the beam lands',
+              isDense: true,
             ),
           ),
       ],
     );
   }
 
-  List<Widget> _points(
+  Widget _table(
     BuildContext context,
     FocusModel model,
-    FocusOptics optics,
+    FocusZoom zoom,
+    String title,
   ) {
-    if (model.isEmpty) return const [];
     final theme = Theme.of(context);
-    return [
-      Row(
-        children: [
-          Expanded(
-            child: Text(
-              'Calibration points (kept with this fixture)',
-              style: theme.textTheme.titleMedium,
-            ),
-          ),
-          TextButton(
-            key: Key('focus-clear:$id'),
-            onPressed: () async {
-              final ok = await showDialog<bool>(
-                context: context,
-                builder: (c) => AlertDialog(
-                  title: const Text('Forget this calibration?'),
-                  content: const Text(
-                    'All focus points for this fixture are deleted.',
-                  ),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(c, false),
-                      child: const Text('Cancel'),
-                    ),
-                    FilledButton(
-                      onPressed: () => Navigator.pop(c, true),
-                      child: const Text('Forget'),
-                    ),
-                  ],
+    final rows = model.rows(zoom);
+    final z = zoom.name;
+    return Card(
+      key: Key('focus-table:$id:$z'),
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(child: Text(title, style: theme.textTheme.titleSmall)),
+                TextButton.icon(
+                  key: Key('focus-add-row:$id:$z'),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Add row'),
+                  onPressed: () {
+                    final last = rows.isEmpty ? null : rows.last;
+                    rig.setFocusModel(
+                      id,
+                      model.withRow(
+                        zoom,
+                        FocusRow(
+                          distance:
+                              (last?.distance ?? fromFeet(5)) + fromFeet(5),
+                          focus: last?.focus ?? rig.manualFocus(id),
+                        ),
+                      ),
+                    );
+                  },
                 ),
-              );
-              if (ok == true) rig.clearFocusModel(id);
-            },
-            child: const Text('Forget all'),
-          ),
-        ],
-      ),
-      for (final (i, p) in model.points.indexed)
-        ListTile(
-          key: Key('focus-point:$id:$i'),
-          dense: true,
-          title: Text(
-            '${toFeet(p.distance).toStringAsFixed(1)} $lengthUnit · '
-            'focus ${(p.focus * 255).round()}'
-            '${optics.zoomChannel == null ? '' : ' · zoom ${(p.optics.zoom * 100).round()}%'}',
-          ),
-          subtitle: Text(
-            [
-              if (p.label.isNotEmpty) p.label,
-              p.optics.elements.isEmpty
-                  ? 'open'
-                  : p.optics.elements.keys.map(_elementName).join(', '),
-            ].join(' · '),
-          ),
-          trailing: IconButton(
-            tooltip: 'Delete point',
-            icon: const Icon(Icons.delete_outline),
-            onPressed: () => rig.deleteFocusPoint(id, i),
-          ),
+                FilledButton.tonalIcon(
+                  key: Key('focus-capture:$id:$z'),
+                  icon: const Icon(Icons.center_focus_strong),
+                  label: const Text('Capture'),
+                  onPressed: () => _capture(zoom),
+                ),
+              ],
+            ),
+            if (rows.isEmpty)
+              Text(
+                'No rows. Capture where the beam lands now, or Add row and '
+                'type the numbers.',
+                style: theme.textTheme.bodySmall,
+              ),
+            for (final (i, r) in rows.indexed)
+              Row(
+                key: Key('focus-row:$id:$z:$i'),
+                children: [
+                  Expanded(
+                    child: _NumField(
+                      key: Key('focus-row:$id:$z:$i:distance'),
+                      label: 'Throw ($lengthUnit)',
+                      value: toFeet(r.distance),
+                      onChanged: (v) {
+                        if (v <= 0) return;
+                        rig.setFocusModel(
+                          id,
+                          model.withRowAt(
+                            zoom,
+                            i,
+                            r.copyWith(distance: fromFeet(v)),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _NumField(
+                      key: Key('focus-row:$id:$z:$i:focus'),
+                      label: 'Focus (DMX 0–255)',
+                      value: r.focus * 255,
+                      onChanged: (v) => rig.setFocusModel(
+                        id,
+                        model.withRowAt(
+                          zoom,
+                          i,
+                          r.copyWith(focus: (v / 255).clamp(0.0, 1.0)),
+                        ),
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Set focus to this row',
+                    icon: const Icon(Icons.play_arrow),
+                    onPressed: () => rig.setFocus(id, r.focus),
+                  ),
+                  IconButton(
+                    key: Key('focus-row:$id:$z:$i:delete'),
+                    tooltip: 'Delete row',
+                    icon: const Icon(Icons.delete_outline),
+                    onPressed: () =>
+                        rig.setFocusModel(id, model.withoutRow(zoom, i)),
+                  ),
+                ],
+              ),
+          ],
         ),
-    ];
+      ),
+    );
   }
 
-  List<Widget> _copyFrom(BuildContext context) {
+  Widget _offsets(BuildContext context, FocusModel model, FocusOptics optics) {
+    final theme = Theme.of(context);
+    final elements = [
+      for (final e in optics.elements)
+        if (e.kind == OpticalElementKind.gobo ||
+            e.kind == OpticalElementKind.prism)
+          e,
+    ];
+    if (elements.isEmpty) return const SizedBox.shrink();
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Gobo and prism offsets', style: theme.textTheme.titleSmall),
+            Text(
+              'Added to the open-beam focus whenever that gobo wheel or prism '
+              'is in, in DMX steps. Capture puts that element in by itself, '
+              'and works out the offset from the focus you set.',
+              style: theme.textTheme.bodySmall,
+            ),
+            for (final e in elements)
+              Row(
+                key: Key('focus-offset:$id:${e.id}'),
+                children: [
+                  Expanded(flex: 3, child: Text(e.label)),
+                  Expanded(
+                    flex: 2,
+                    child: _NumField(
+                      key: Key('focus-offset:$id:${e.id}:value'),
+                      label: 'Offset',
+                      value: (model.offsets[e.id] ?? 0) * 255,
+                      onChanged: (v) => rig.setFocusModel(
+                        id,
+                        model.withOffset(e.id, v / 255),
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    key: Key('focus-offset:$id:${e.id}:try'),
+                    onPressed: () {
+                      final others = {
+                        for (final o in rig.manualOptics(id).elements.keys)
+                          if (optics.element(o)?.kind != e.kind) o,
+                      };
+                      rig.setFocusBeam(id, inBeam: {...others, e.id});
+                      _focusAtGuess(rig, id);
+                    },
+                    child: const Text('Put in'),
+                  ),
+                  TextButton(
+                    key: Key('focus-offset:$id:${e.id}:capture'),
+                    onPressed: () => _captureOffset(optics, e),
+                    child: const Text('Capture'),
+                  ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _copyFrom(BuildContext context, FocusModel model) {
     final sources = rig.calibrationSources(id);
-    if (sources.isEmpty) return const [];
     return [
-      const SizedBox(height: 8),
       Wrap(
         spacing: 8,
+        runSpacing: 8,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          const Text('Start from the calibration of:'),
-          for (final s in sources)
-            OutlinedButton(
-              key: Key('focus-copy:$id:$s'),
-              onPressed: () => rig.copyCalibration(s, id),
-              child: Text(rig.entry(s)?.label ?? s),
+          if (sources.isNotEmpty) ...[
+            const Text('Copy the tables from:'),
+            for (final s in sources)
+              OutlinedButton(
+                key: Key('focus-copy:$id:$s'),
+                onPressed: () async {
+                  if (!model.isEmpty &&
+                      !await _confirm(
+                        'Replace this calibration?',
+                        'The tables of ${rig.entry(s)?.label ?? s} replace '
+                            'this fixture\'s.',
+                        'Replace',
+                      )) {
+                    return;
+                  }
+                  rig.copyCalibration(s, id);
+                },
+                child: Text(rig.entry(s)?.label ?? s),
+              ),
+          ],
+          if (!model.isEmpty)
+            TextButton(
+              key: Key('focus-clear:$id'),
+              onPressed: () async {
+                if (await _confirm(
+                  'Forget this calibration?',
+                  'Every row and offset for this fixture is deleted.',
+                  'Forget',
+                )) {
+                  rig.clearFocusModel(id);
+                }
+              },
+              child: const Text('Forget all'),
             ),
         ],
       ),
     ];
   }
 
-  String _elementName(String elementId) {
-    if (elementId == 'throw distance' ||
-        elementId == 'zoom' ||
-        elementId == 'zoom × distance') {
-      return elementId;
-    }
-    return rig.focusOptics(id)?.element(elementId)?.label ?? elementId;
+  Future<bool> _confirm(String title, String body, String ok) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: Text(title),
+          content: Text(body),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: Text(ok),
+            ),
+          ],
+        ),
+      ) ==
+      true;
+}
+
+/// A number typed by hand; applies on Enter or when focus leaves.
+class _NumField extends StatefulWidget {
+  const _NumField({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final String label;
+  final double value;
+  final ValueChanged<double> onChanged;
+
+  @override
+  State<_NumField> createState() => _NumFieldState();
+}
+
+class _NumFieldState extends State<_NumField> {
+  late final _c = TextEditingController(text: _fmt(widget.value));
+  final _focus = FocusNode();
+
+  static String _fmt(double v) =>
+      v.toStringAsFixed(v.roundToDouble() == v ? 0 : 1);
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(() {
+      if (!_focus.hasFocus) _commit();
+    });
   }
+
+  @override
+  void didUpdateWidget(_NumField old) {
+    super.didUpdateWidget(old);
+    if (!_focus.hasFocus && old.value != widget.value) {
+      _c.text = _fmt(widget.value);
+    }
+  }
+
+  void _commit() {
+    final v = double.tryParse(_c.text.trim());
+    if (v == null || !v.isFinite) {
+      _c.text = _fmt(widget.value);
+      return;
+    }
+    if ((v - widget.value).abs() > 1e-9) widget.onChanged(v);
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => TextField(
+    controller: _c,
+    focusNode: _focus,
+    keyboardType: const TextInputType.numberWithOptions(
+      decimal: true,
+      signed: true,
+    ),
+    decoration: InputDecoration(labelText: widget.label, isDense: true),
+    onSubmitted: (_) => _commit(),
+  );
 }

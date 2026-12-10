@@ -320,6 +320,9 @@ class _SongRow extends StatelessWidget {
         ? 'Designing…'
         : ds.fresh
         ? 'Design ready${_basis(ds.basis)}'
+        : ds.outOfDate
+        ? 'Design out of date: the patch, venue, limits or groups changed. '
+              'Designed again when it is queued'
         : ds.ready
         ? 'Design ready, but made before what is known now${_basis(ds.basis)}'
         : 'No design yet: designed live when it plays';

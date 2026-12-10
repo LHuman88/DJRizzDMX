@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:math' as math;
 
 import 'package:dmx_engine/dmx_engine.dart';
 import 'package:test/test.dart';
@@ -77,213 +76,120 @@ void main() {
     });
   });
 
-  group('FocusModel', () {
-    // A made-up lens: focus is a line in 1/d that zoom tilts, the static
-    // wheel sits behind the rotating one and the prism pulls focus in.
-    double truth(double d, OpticalState o) {
-      final u = 1 / d;
-      return 0.25 +
-          0.9 * u +
-          0.12 * o.zoom -
-          0.3 * u * o.zoom -
-          0.06 * (o.elements['gobo:Static Gobo Wheel'] ?? 0) +
-          0.08 * (o.elements['prism:Prism 1:1'] ?? 0);
-    }
-
-    FocusPoint pt(double d, OpticalState o) =>
-        FocusPoint(distance: d, optics: o, focus: truth(d, o));
-
+  group('FocusModel (calibration tables)', () {
+    const open = OpticalState();
     const rot = OpticalState(elements: {'gobo:Rotating Gobo Wheel': 1});
 
-    test('one point: that focus everywhere', () {
-      final m = FocusModel(profileKey: 'x', points: [pt(5, rot)]);
-      expect(m.predict(5, rot), closeTo(truth(5, rot), 1e-9));
-      expect(m.predict(12, rot), closeTo(truth(5, rot), 1e-9));
-      expect(m.coverage, isEmpty);
+    test('one row: that focus everywhere', () {
+      final m = FocusModel(
+          profileKey: 'x', narrow: const [FocusRow(distance: 5, focus: 0.4)]);
+      expect(m.isReady, isTrue);
+      expect(m.predict(5, open), closeTo(0.4, 1e-9));
+      expect(m.predict(20, open), closeTo(0.4, 1e-9));
     });
 
-    test('two throws: exact along the distance line', () {
-      final m = FocusModel(profileKey: 'x', points: [pt(3, rot), pt(10, rot)]);
-      for (final d in [2.0, 4.0, 7.0, 15.0]) {
-        expect(m.predict(d, rot), closeTo(truth(d, rot), 1e-6), reason: '$d');
-      }
-      // Without zoom data, zoom changes nothing.
-      const wide =
-          OpticalState(zoom: 1, elements: {'gobo:Rotating Gobo Wheel': 1});
-      expect(m.predict(7, wide), closeTo(truth(7, rot), 1e-6));
-      expect(m.coverage, ['throw distance']);
+    test('rows interpolate in 1/distance and extrapolate the end segment', () {
+      final m = FocusModel(profileKey: 'x', narrow: const [
+        FocusRow(distance: 10, focus: 0.3),
+        FocusRow(distance: 2, focus: 0.7),
+        FocusRow(distance: 4, focus: 0.5),
+      ]);
+      expect(m.narrow.map((r) => r.distance), [2, 4, 10]);
+      expect(m.predict(2, open), closeTo(0.7, 1e-9));
+      expect(m.predict(4, open), closeTo(0.5, 1e-9));
+      // Halfway between 1/4 and 1/10 in 1/d.
+      final u = (1 / 4 + 1 / 10) / 2;
+      expect(m.predict(1 / u, open), closeTo(0.4, 1e-9));
+      // Beyond the far row the last segment carries on (and clamps).
+      expect(m.predict(40, open)!, lessThan(0.3));
+      expect(m.predict(0.1, open), 1.0);
     });
 
-    test('the guided steps recover distance, zoom, wheels and prisms', () {
-      const wide =
-          OpticalState(zoom: 1, elements: {'gobo:Rotating Gobo Wheel': 1});
-      const stat = OpticalState(elements: {'gobo:Static Gobo Wheel': 1});
-      const prism = OpticalState(elements: {
+    test('zoom blends the narrow and wide tables', () {
+      final m = FocusModel(
+        profileKey: 'x',
+        narrow: const [FocusRow(distance: 5, focus: 0.4)],
+        wide: const [FocusRow(distance: 5, focus: 0.6)],
+      );
+      expect(m.predict(5, const OpticalState(zoom: 0)), closeTo(0.4, 1e-9));
+      expect(m.predict(5, const OpticalState(zoom: 1)), closeTo(0.6, 1e-9));
+      expect(m.predict(5, const OpticalState(zoom: 0.5)), closeTo(0.5, 1e-9));
+      // A fixture whose zoom channel is narrow at the top end.
+      expect(m.predict(5, const OpticalState(zoom: 1), narrowEnd: 1),
+          closeTo(0.4, 1e-9));
+      // One table only: it is used at every zoom.
+      final w = FocusModel(
+          profileKey: 'x', wide: const [FocusRow(distance: 5, focus: 0.6)]);
+      expect(w.predict(5, const OpticalState(zoom: 0)), closeTo(0.6, 1e-9));
+    });
+
+    test('gobo and prism offsets add; frost is never reported', () {
+      final m = FocusModel(
+        profileKey: 'x',
+        narrow: const [FocusRow(distance: 5, focus: 0.4)],
+        offsets: const {'gobo:Rotating Gobo Wheel': 0.05},
+      );
+      expect(m.predict(5, rot), closeTo(0.45, 1e-9));
+      const both = OpticalState(elements: {
         'gobo:Rotating Gobo Wheel': 1,
         'prism:Prism 1:1': 1,
+        'frost:Frost': 1,
       });
-      final m = FocusModel(profileKey: 'x', points: [
-        pt(3, rot),
-        pt(11, rot),
-        pt(11, wide),
-        pt(3, wide),
-        pt(11, stat),
-        pt(11, prism),
-      ]);
-      for (final d in [2.5, 4.0, 6.0, 9.0, 14.0]) {
-        for (final z in [0.0, 0.3, 0.7, 1.0]) {
-          final o =
-              OpticalState(zoom: z, elements: {'gobo:Rotating Gobo Wheel': 1});
-          expect(m.predict(d, o), closeTo(truth(d, o), 1e-6),
-              reason: 'd=$d z=$z');
-        }
-        // Wheel and prism offsets carry to other throws.
-        expect(m.predict(d, stat), closeTo(truth(d, stat), 1e-6));
-        expect(m.predict(d, prism), closeTo(truth(d, prism), 1e-6));
-      }
-      expect(m.rmsError, lessThan(1e-6));
-      expect(m.correction('prism:Prism 1:1'), closeTo(0.08, 1e-6));
-      expect(m.unmeasured(const OpticalState(elements: {'frost:Frost': 1})),
-          {'frost:Frost'});
+      expect(m.unmeasured(both), {'prism:Prism 1:1'});
+      final m2 = m.withOffset('prism:Prism 1:1', -0.1);
+      expect(m2.predict(5, both), closeTo(0.35, 1e-9));
+      expect(m2.withOffset('prism:Prism 1:1', null).offsets.keys,
+          ['gobo:Rotating Gobo Wheel']);
     });
 
-    test('open-beam calibration: every gobo wheel gets a correction', () {
-      const open = OpticalState();
-      const openWide = OpticalState(zoom: 1);
-      const stat = OpticalState(elements: {'gobo:Static Gobo Wheel': 1});
-      double t2(double d, OpticalState o) =>
-          truth(d, o) + 0.03 * (o.elements['gobo:Rotating Gobo Wheel'] ?? 0);
-      FocusPoint q(double d, OpticalState o) =>
-          FocusPoint(distance: d, optics: o, focus: t2(d, o));
-      final m = FocusModel(profileKey: 'x', points: [
-        q(3, open),
-        q(11, open),
-        q(11, openWide),
-        q(3, openWide),
-        q(11, rot),
-        q(11, stat),
-      ]);
-      for (final d in [2.5, 6.0, 14.0]) {
-        for (final o in [open, rot, stat]) {
-          expect(m.predict(d, o), closeTo(t2(d, o), 1e-6), reason: '$d $o');
-        }
-      }
-      expect(m.correction('gobo:Rotating Gobo Wheel'), closeTo(0.03, 1e-6));
-      expect(m.correction('gobo:Static Gobo Wheel'), closeTo(-0.06, 1e-6));
+    test('a row at the same throw replaces the old one; edit and delete', () {
+      var m = FocusModel(profileKey: 'x')
+          .withRow(FocusZoom.narrow, const FocusRow(distance: 5, focus: 0.4))
+          .withRow(FocusZoom.narrow, const FocusRow(distance: 5, focus: 0.45))
+          .withRow(FocusZoom.wide, const FocusRow(distance: 3, focus: 0.5));
+      expect(m.narrow.single.focus, 0.45);
+      m = m.withRowAt(
+          FocusZoom.wide, 0, const FocusRow(distance: 3.5, focus: 0.55));
+      expect(m.wide.single.distance, 3.5);
+      m = m.withoutRow(FocusZoom.narrow, 0);
+      expect(m.narrow, isEmpty);
+      expect(m.isReady, isTrue);
     });
 
-    test('measuring the same setup and throw again replaces the point', () {
-      var m = FocusModel(profileKey: 'x', points: [pt(5, rot)]);
-      m = m.withPoint(const FocusPoint(distance: 5.05, optics: rot, focus: .5));
-      expect(m.points, hasLength(1));
-      expect(m.points.single.focus, 0.5);
-      m = m.withPoint(pt(9, rot));
-      expect(m.points, hasLength(2));
-    });
-
-    test('noisy points still fit sensibly', () {
-      final r = math.Random(1);
-      final pts = [
-        for (final d in [3.0, 5.0, 8.0, 12.0])
-          FocusPoint(
-              distance: d,
-              optics: rot,
-              focus: truth(d, rot) + (r.nextDouble() - 0.5) * 0.01),
-      ];
-      final m = FocusModel(profileKey: 'x', points: pts);
-      expect(m.predict(6, rot), closeTo(truth(6, rot), 0.01));
-      expect(m.rmsError, lessThan(0.01));
-    });
-
-    test('JSON round trip', () {
-      final m = FocusModel(profileKey: Fixtures.focusHybrid, points: [
-        FocusPoint(
-            distance: 4,
-            optics: rot,
-            focus: 0.4,
-            label: 'Floor center',
-            at: DateTime.utc(2026, 12, 5)),
-        pt(9, rot),
-      ]);
+    test('JSON round trip, and old point calibrations become rows', () {
+      final m = FocusModel(
+        profileKey: Fixtures.focusHybrid,
+        narrow: const [FocusRow(distance: 2, focus: 0.7)],
+        wide: const [FocusRow(distance: 8, focus: 0.3)],
+        offsets: const {'prism:Prism 1:1': 0.02},
+      );
       final back = FocusModel.fromJson(m.toJson());
-      expect(back.profileKey, Fixtures.focusHybrid);
-      expect(back.points.first.label, 'Floor center');
-      expect(back.predict(6, rot), m.predict(6, rot));
+      expect(back.narrow, m.narrow);
+      expect(back.wide, m.wide);
+      expect(back.offsets, m.offsets);
+
+      final old = FocusModel.fromJson({
+        'profile': Fixtures.focusHybrid,
+        'points': [
+          {'distance': 3, 'zoom': 0, 'focus': 0.6},
+          {'distance': 9, 'zoom': 1, 'focus': 0.35},
+          {
+            'distance': 9,
+            'zoom': 0,
+            'elements': {'gobo:Rotating Gobo Wheel': 1},
+            'focus': 0.5,
+          },
+        ],
+      });
+      expect(old.narrow.single.distance, 3);
+      expect(old.wide.single.focus, 0.35);
     });
   });
 
-  group('FocusCalibrationPlan', () {
-    final f = patch(Fixtures.focusHybrid, '25ch');
-    final optics = FocusOptics.of(f)!;
-    final venue = Venue.room(width: 9, depth: 12, height: 3.6, behindDj: 1);
-    const placement = FixturePlacement(
-      position: Vec3(-2, 0, 1.5),
-      orientation: FixtureOrientation.upright(),
-    );
-
-    test('picks near and far targets the fixture can reach', () {
-      final plan = FocusCalibrationPlan.build(optics,
-          placement: placement, venue: venue);
-      expect(plan.hasThrowRange, isTrue);
-      expect(plan.far!.distance, greaterThan(plan.near!.distance * 2));
-      expect(plan.steps.first.target, plan.near!.point);
-      expect(plan.steps[1].target, plan.far!.point);
-      expect(
-          [for (final s in plan.steps) s.id],
-          containsAllInOrder([
-            'open-near-narrow',
-            'open-far-narrow',
-            'open-far-wide',
-            'open-near-wide',
-            'gobo-far-gobo:Rotating Gobo Wheel',
-            'gobo-far-gobo:Static Gobo Wheel',
-            'prism-far-prism:Prism 1:1',
-          ]));
-      // The first four have nothing in the beam.
-      for (final st in plan.steps.take(4)) {
-        expect(st.inBeam, isEmpty);
-        expect(st.optional, isFalse);
-      }
-      expect(plan.steps[2].zoom, isNot(plan.steps[0].zoom));
-    });
-
-    test('never aims at the back wall', () {
-      // Hung on the back truss facing the room: the back wall is close.
-      const back = FixturePlacement(
-        position: Vec3(0, -0.5, 3),
-        orientation: FixtureOrientation.hung(),
-      );
-      final plan =
-          FocusCalibrationPlan.build(optics, placement: back, venue: venue);
-      expect(plan.near, isNotNull);
-      for (final st in plan.steps) {
-        final t = st.target;
-        if (t == null) continue;
-        expect(FocusCalibrationPlan.isBackWall(t.id), isFalse, reason: t.id);
-        expect(t.id, isNot(startsWith('corner')));
-        expect(t.id, isNot('point:mirror-ball'));
-      }
-    });
-
-    test('steps complete as points are saved, in any venue', () {
-      final plan = FocusCalibrationPlan.build(optics);
-      expect(plan.steps.first.target, isNull);
-      var m = FocusModel(profileKey: f.profile.key);
-      expect(plan.progress(m), 0);
-      final first = plan.steps[0], second = plan.steps[1];
-      m = m
-          .withPoint(FocusPoint(distance: 4, optics: first.optics, focus: 0.5));
-      expect(first.isDone(m), isTrue);
-      expect(second.isDone(m), isFalse);
-      // Too close to the first throw to teach anything.
-      m = m.withPoint(
-          FocusPoint(distance: 5, optics: second.optics, focus: 0.45));
-      expect(second.isDone(m), isFalse);
-      m = m.withPoint(
-          FocusPoint(distance: 10, optics: second.optics, focus: 0.35));
-      expect(second.isDone(m), isTrue);
-      expect(plan.remaining(m).first.id, 'open-far-wide');
-    });
+  test('focus targets never include the wall behind the DJ', () {
+    expect(FocusCalibration.isBackWall('wall-back'), isTrue);
+    expect(FocusCalibration.isBackWall('corner-br'), isTrue);
+    expect(FocusCalibration.isBackWall('wall-front'), isFalse);
   });
 
   group('auto focus in the engine', () {
@@ -292,15 +198,9 @@ void main() {
       position: Vec3(0, 0, 1.5),
       orientation: FixtureOrientation.upright(),
     );
-    final model = FocusModel(profileKey: Fixtures.focusHybrid, points: [
-      const FocusPoint(
-          distance: 2,
-          optics: OpticalState(elements: {'gobo:Rotating Gobo Wheel': 1}),
-          focus: 0.8),
-      const FocusPoint(
-          distance: 10,
-          optics: OpticalState(elements: {'gobo:Rotating Gobo Wheel': 1}),
-          focus: 0.4),
+    final model = FocusModel(profileKey: Fixtures.focusHybrid, narrow: [
+      const FocusRow(distance: 2, focus: 0.8),
+      const FocusRow(distance: 10, focus: 0.4),
     ]);
 
     DmxEngine engine() {
@@ -370,14 +270,9 @@ void main() {
 
     test('gobo, prism and frost corrections apply', () {
       final e = engine();
-      final m2 = model.withPoint(const FocusPoint(
-        distance: 10,
-        optics: OpticalState(elements: {
-          'gobo:Rotating Gobo Wheel': 1,
-          'prism:Prism 1:1': 1,
-        }),
-        focus: 0.5,
-      ));
+      final m2 = model
+          .withOffset('gobo:Rotating Gobo Wheel', 0)
+          .withOffset('prism:Prism 1:1', 0.1);
       e.apply(SetAutoFocus(venue, {
         'focus-1': AutoFocusFixture(placement: placement, model: m2),
       }));
@@ -397,8 +292,13 @@ void main() {
       e.apply(const SetFixtureState(
           'focus-1', FixtureUpdate(channels: {'Frost': 255})));
       e.tick(elapsed: Duration.zero);
-      expect(
-          e.state.autoFocus.readings['focus-1']!.unmeasured, {'frost:Frost'});
+      // Frost is not modelled, so nothing counts as unmeasured.
+      expect(e.state.autoFocus.readings['focus-1']!.unmeasured, isEmpty);
+      e.apply(const SetFixtureState(
+          'focus-1', FixtureUpdate(channels: {'Static Gobo Wheel': 20})));
+      e.tick(elapsed: Duration.zero);
+      expect(e.state.autoFocus.readings['focus-1']!.unmeasured,
+          contains('gobo:Static Gobo Wheel'));
     });
 
     test('off, another profile or no model: the programmer focus stands', () {
@@ -415,7 +315,7 @@ void main() {
         'focus-1': AutoFocusFixture(
             placement: placement,
             model: FocusModel(
-                profileKey: Fixtures.hydroSpot1, points: model.points)),
+                profileKey: Fixtures.hydroSpot1, narrow: model.narrow)),
       }));
       e.tick(elapsed: Duration.zero);
       expect(e.frames[1]![focusAt], 77);
@@ -450,8 +350,8 @@ void main() {
   });
 
   group('FixtureCalibrationBook', () {
-    final model = FocusModel(profileKey: Fixtures.hydroBeamX12, points: [
-      const FocusPoint(distance: 4, optics: OpticalState(), focus: 0.9),
+    final model = FocusModel(profileKey: Fixtures.hydroBeamX12, narrow: [
+      const FocusRow(distance: 4, focus: 0.9),
     ]);
 
     test('only applies to the profile it was made on', () {
@@ -471,7 +371,7 @@ void main() {
       await b.save(file);
       final back = await FixtureCalibrationBook.load(file);
       expect(back.fixtures['beam-1']!.trim, 0.02);
-      expect(back.fixtures['beam-1']!.focus.points.single.focus, 0.9);
+      expect(back.fixtures['beam-1']!.focus.narrow.single.focus, 0.9);
 
       final json = back.toJson();
       (json['fixtures'] as Map)['bad'] = {'focus': 3};

@@ -12,9 +12,12 @@ import '../music/song_prep.dart';
 import '../music/song_prep_card.dart';
 import '../settings/app_settings.dart';
 
-/// Beat sync, now playing and AI Busk, on one touch-friendly page.
-class MusicPage extends StatelessWidget {
-  const MusicPage({
+/// AI Busk, beat sync, now playing, song prep and biases, as one column
+/// of cards for the busk screen. AI Busk comes first and gets the room;
+/// beat, now playing and song prep are compact, with their settings folded
+/// away.
+class MusicPanel extends StatelessWidget {
+  const MusicPanel({
     super.key,
     required this.music,
     required this.busk,
@@ -31,69 +34,77 @@ class MusicPage extends StatelessWidget {
   final SongPrep? prep;
   final String? songsFolder;
 
-  @override
-  Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: Listenable.merge([music, busk, settings]),
-      builder: (context, _) => LayoutBuilder(
-        builder: (context, box) {
-          final left = [
-            _BeatCard(music: music),
-            _SongCard(music: music, settings: settings),
-            if (prep != null)
-              SongPrepCard(
-                prep: prep!,
-                settings: settings,
-                folder: songsFolder,
-              ),
-          ];
-          final right = [
-            _BuskCard(busk: busk, music: music),
-            _BiasCard(busk: busk),
-            _ClaudeCard(settings: settings),
-          ];
-          if (box.maxWidth < 900) {
-            // One column: the live controls first.
-            return ListView(
-              padding: const EdgeInsets.all(12),
-              children: [right[0], ...left, ...right.skip(1)],
-            );
-          }
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.all(12),
-                  children: left,
-                ),
-              ),
-              Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.all(12),
-                  children: right,
-                ),
-              ),
-            ],
-          );
-        },
+  /// The cards, in order, for a list that scrolls them.
+  List<Widget> cards() => [
+    _BuskCard(busk: busk, music: music),
+    _BeatCard(music: music),
+    _SongCard(music: music, settings: settings),
+    if (prep != null)
+      _Fold(
+        key: const Key('fold:song-prep'),
+        title: 'Song prep',
+        child: SongPrepCard(
+          prep: prep!,
+          settings: settings,
+          folder: songsFolder,
+        ),
       ),
-    );
-  }
+    _Fold(
+      key: const Key('fold:biases'),
+      title: 'Biases',
+      child: _BiasCard(busk: busk),
+    ),
+  ];
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([music, busk, settings]),
+    builder: (context, _) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: cards(),
+    ),
+  );
+}
+
+/// A card that folds away, closed to start with.
+class _Fold extends StatelessWidget {
+  const _Fold({super.key, required this.title, required this.child});
+  final String title;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Card(
+    margin: const EdgeInsets.only(bottom: 8),
+    clipBehavior: Clip.antiAlias,
+    child: ExpansionTile(
+      title: Text(title, style: Theme.of(context).textTheme.titleMedium),
+      dense: true,
+      childrenPadding: EdgeInsets.zero,
+      children: [child],
+    ),
+  );
 }
 
 class _Section extends StatelessWidget {
-  const _Section({required this.title, required this.children, this.trailing});
+  const _Section({
+    required this.title,
+    required this.children,
+    this.trailing,
+    this.compact = false,
+  });
 
   final String title;
   final List<Widget> children;
   final Widget? trailing;
 
+  /// Less padding and a smaller title, for the secondary cards.
+  final bool compact;
+
   @override
   Widget build(BuildContext context) => Card(
-    margin: const EdgeInsets.only(bottom: 12),
+    margin: EdgeInsets.only(bottom: compact ? 8 : 12),
     child: Padding(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.all(compact ? 10 : 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -102,13 +113,15 @@ class _Section extends StatelessWidget {
               Expanded(
                 child: Text(
                   title,
-                  style: Theme.of(context).textTheme.titleLarge,
+                  style: compact
+                      ? Theme.of(context).textTheme.titleMedium
+                      : Theme.of(context).textTheme.titleLarge,
                 ),
               ),
               ?trailing,
             ],
           ),
-          const SizedBox(height: 12),
+          SizedBox(height: compact ? 6 : 12),
           ...children,
         ],
       ),
@@ -152,10 +165,50 @@ class _BeatCardState extends State<_BeatCard> {
     ];
     return _Section(
       title: 'Beat',
+      compact: true,
       trailing: _LockChip(music: m),
       children: [
+        Row(
+          children: [
+            Text(
+              s.bpm > 0 ? m.bpm.toStringAsFixed(1) : '—',
+              key: const Key('bpm'),
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
+            const SizedBox(width: 6),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('BPM'),
+                if (m.listening && s.bpm > 0)
+                  Text(
+                    'Confidence ${(s.confidence * 100).round()}%',
+                    key: const Key('beat-confidence'),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+              ],
+            ),
+            const Spacer(),
+            for (var i = 0; i < 4; i++)
+              Container(
+                width: 16,
+                height: 16,
+                margin: const EdgeInsets.only(left: 6),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: m.isLocked && s.beatInBar == i
+                      ? (i == 0 ? scheme.primary : scheme.secondary)
+                      : scheme.surfaceContainerHighest,
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
         SegmentedButton<AudioSourceKind>(
           key: const Key('audio-source'),
+          style: SegmentedButton.styleFrom(
+            visualDensity: VisualDensity.compact,
+          ),
           segments: [
             const ButtonSegment(
               value: AudioSourceKind.off,
@@ -177,110 +230,86 @@ class _BeatCardState extends State<_BeatCard> {
           selected: {kind},
           onSelectionChanged: (v) => m.listen(v.first),
         ),
-        if (kind != AudioSourceKind.off && devicesForKind.length > 1) ...[
-          const SizedBox(height: 8),
-          DropdownButton<String>(
-            isExpanded: true,
-            value: devicesForKind.any((d) => d.id == m.settings.audioDeviceId)
-                ? m.settings.audioDeviceId
-                : '',
-            items: [
-              const DropdownMenuItem(value: '', child: Text('Default device')),
-              for (final d in devicesForKind)
-                DropdownMenuItem(value: d.id, child: Text(d.name)),
-            ],
-            onChanged: (id) => m.listen(kind, deviceId: id ?? ''),
-          ),
-        ],
         if (m.audioError != null)
           Padding(
-            padding: const EdgeInsets.only(top: 8),
+            padding: const EdgeInsets.only(top: 6),
             child: Text(m.audioError!, style: TextStyle(color: scheme.error)),
           ),
-        const SizedBox(height: 16),
-        Row(
+        ExpansionTile(
+          key: const Key('beat-settings'),
+          tilePadding: EdgeInsets.zero,
+          dense: true,
+          title: const Text('Meters and beat settings'),
           children: [
-            SizedBox(
-              width: 140,
-              child: Text(
-                s.bpm > 0 ? m.bpm.toStringAsFixed(1) : '—',
-                key: const Key('bpm'),
-                style: Theme.of(context).textTheme.displayMedium,
-              ),
-            ),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('BPM'),
-                if (m.listening && s.bpm > 0)
-                  Text(
-                    'Confidence ${(s.confidence * 100).round()}%',
-                    key: const Key('beat-confidence'),
-                    style: Theme.of(context).textTheme.bodySmall,
+            if (kind != AudioSourceKind.off && devicesForKind.length > 1)
+              DropdownButton<String>(
+                isExpanded: true,
+                value:
+                    devicesForKind.any((d) => d.id == m.settings.audioDeviceId)
+                    ? m.settings.audioDeviceId
+                    : '',
+                items: [
+                  const DropdownMenuItem(
+                    value: '',
+                    child: Text('Default device'),
                   ),
-              ],
+                  for (final d in devicesForKind)
+                    DropdownMenuItem(value: d.id, child: Text(d.name)),
+                ],
+                onChanged: (id) => m.listen(kind, deviceId: id ?? ''),
+              ),
+            _Meter(label: 'Energy', value: s.energy, color: scheme.tertiary),
+            _Meter(label: 'Bass', value: s.low, color: Colors.redAccent),
+            _Meter(label: 'Mids', value: s.mid, color: Colors.amber),
+            _Meter(
+              label: 'Highs',
+              value: s.high,
+              color: Colors.lightBlueAccent,
             ),
-            const Spacer(),
-            for (var i = 0; i < 4; i++)
-              Container(
-                width: 28,
-                height: 28,
-                margin: const EdgeInsets.only(left: 8),
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: m.isLocked && s.beatInBar == i
-                      ? (i == 0 ? scheme.primary : scheme.secondary)
-                      : scheme.surfaceContainerHighest,
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                const Text('Feel'),
+                const SizedBox(width: 12),
+                SegmentedButton<double>(
+                  segments: const [
+                    ButtonSegment(value: 0.5, label: Text('Half')),
+                    ButtonSegment(value: 1, label: Text('Normal')),
+                    ButtonSegment(value: 2, label: Text('Double')),
+                  ],
+                  selected: {m.tempoScale},
+                  onSelectionChanged: (v) => m.setHalfDouble(v.first),
                 ),
-              ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        _Meter(label: 'Energy', value: s.energy, color: scheme.tertiary),
-        _Meter(label: 'Bass', value: s.low, color: Colors.redAccent),
-        _Meter(label: 'Mids', value: s.mid, color: Colors.amber),
-        _Meter(label: 'Highs', value: s.high, color: Colors.lightBlueAccent),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            const Text('Feel'),
-            const SizedBox(width: 12),
-            SegmentedButton<double>(
-              segments: const [
-                ButtonSegment(value: 0.5, label: Text('Half')),
-                ButtonSegment(value: 1, label: Text('Normal')),
-                ButtonSegment(value: 2, label: Text('Double')),
               ],
-              selected: {m.tempoScale},
-              onSelectionChanged: (v) => m.setHalfDouble(v.first),
+            ),
+            Row(
+              children: [
+                const SizedBox(width: 110, child: Text('Latency trim')),
+                Expanded(
+                  child: Slider(
+                    value: m.settings.latencyMs,
+                    max: 300,
+                    divisions: 30,
+                    label: '${m.settings.latencyMs.round()} ms',
+                    onChanged: m.setLatency,
+                  ),
+                ),
+                SizedBox(
+                  width: 60,
+                  child: Text('${m.settings.latencyMs.round()} ms'),
+                ),
+              ],
+            ),
+            Text(
+              Platform.isWindows
+                  ? 'PC audio listens to whatever this PC plays (Spotify, DJ '
+                        'software). Mic / line-in hears the room or a feed '
+                        'from the mixer.'
+                  : 'Plug a feed from the mixer into the line-in for the '
+                        'cleanest beat, or use the microphone.',
+              style: Theme.of(context).textTheme.bodySmall,
             ),
           ],
-        ),
-        Row(
-          children: [
-            const SizedBox(width: 130, child: Text('Latency trim')),
-            Expanded(
-              child: Slider(
-                value: m.settings.latencyMs,
-                max: 300,
-                divisions: 30,
-                label: '${m.settings.latencyMs.round()} ms',
-                onChanged: m.setLatency,
-              ),
-            ),
-            SizedBox(
-              width: 60,
-              child: Text('${m.settings.latencyMs.round()} ms'),
-            ),
-          ],
-        ),
-        Text(
-          Platform.isWindows
-              ? 'PC audio listens to whatever this PC plays (Spotify, DJ software). '
-                    'Mic / line-in hears the room or a feed from the mixer.'
-              : 'Plug a feed from the mixer into the line-in for the cleanest beat, '
-                    'or use the microphone.',
-          style: Theme.of(context).textTheme.bodySmall,
         ),
       ],
     );
@@ -383,6 +412,7 @@ class _SongCardState extends State<_SongCard> {
     final signedIn = widget.settings.spotifyRefreshToken.isNotEmpty;
     return _Section(
       title: 'Now playing',
+      compact: true,
       children: [
         if (np == null)
           Text(
@@ -391,68 +421,78 @@ class _SongCardState extends State<_SongCard> {
                 : 'Connect Spotify below to see the song on iPad.',
           )
         else ...[
-          Text(
-            np.title,
+          Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(text: np.title, style: theme.textTheme.titleMedium),
+                TextSpan(text: '  ${np.artist}'),
+              ],
+            ),
             key: const Key('song'),
-            style: theme.textTheme.headlineSmall,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
           ),
-          Text(np.artist, style: theme.textTheme.titleMedium),
-          const SizedBox(height: 4),
           Text(
             [
               if (np.source.isNotEmpty) np.source,
               if (np.playlist != null) 'Playlist: ${np.playlist}',
               if (!np.playing) 'Paused',
+              if (np.upNext.isNotEmpty)
+                'Next: ${np.upNext.take(2).join(', ')}'
+                    '${np.upNext.length > 2 ? ' +${np.upNext.length - 2}' : ''}',
             ].join(' · '),
             style: theme.textTheme.bodySmall,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
           ),
-          if (np.upNext.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text('Up next', style: theme.textTheme.labelLarge),
-            for (final t in np.upNext) Text('$t'),
-          ],
         ],
         if (m.songError != null)
           Text(m.songError!, style: TextStyle(color: theme.colorScheme.error)),
-        const Divider(height: 32),
-        Text('Spotify (optional)', style: theme.textTheme.titleMedium),
-        const SizedBox(height: 4),
-        Text(
-          'Adds the playlist name and the next songs in the queue, so AI Busk '
-          'can design ahead. Windows already shows the song without this.',
-          style: theme.textTheme.bodySmall,
+        ExpansionTile(
+          key: const Key('spotify-settings'),
+          tilePadding: EdgeInsets.zero,
+          dense: true,
+          title: Text(signedIn ? 'Spotify: connected' : 'Spotify (optional)'),
+          children: [
+            Text(
+              'Adds the playlist name and the next songs in the queue, so AI '
+              'Busk can design ahead. Windows already shows the song without '
+              'this.',
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 8),
+            if (!signedIn) ...[
+              TextField(
+                controller: _clientId,
+                decoration: const InputDecoration(
+                  labelText: 'Spotify app Client ID',
+                  helperText: 'From developer.spotify.com. Redirect URI: http://127.0.0.1/callback',
+                ),
+              ),
+              const SizedBox(height: 8),
+              FilledButton.icon(
+                onPressed: _connecting ? null : _connect,
+                icon: const Icon(Icons.link),
+                label: Text(
+                  _connecting ? 'Waiting for the browser…' : 'Connect Spotify',
+                ),
+              ),
+            ] else
+              OutlinedButton.icon(
+                onPressed: m.disconnectSpotify,
+                icon: const Icon(Icons.link_off),
+                label: const Text('Disconnect Spotify'),
+              ),
+            if (_connectError != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  _connectError!,
+                  style: TextStyle(color: theme.colorScheme.error),
+                ),
+              ),
+          ],
         ),
-        const SizedBox(height: 8),
-        if (!signedIn) ...[
-          TextField(
-            controller: _clientId,
-            decoration: const InputDecoration(
-              labelText: 'Spotify app Client ID',
-              helperText: 'From developer.spotify.com. Redirect URI: http://127.0.0.1/callback',
-            ),
-          ),
-          const SizedBox(height: 8),
-          FilledButton.icon(
-            onPressed: _connecting ? null : _connect,
-            icon: const Icon(Icons.link),
-            label: Text(
-              _connecting ? 'Waiting for the browser…' : 'Connect Spotify',
-            ),
-          ),
-        ] else
-          OutlinedButton.icon(
-            onPressed: m.disconnectSpotify,
-            icon: const Icon(Icons.link_off),
-            label: const Text('Disconnect Spotify'),
-          ),
-        if (_connectError != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Text(
-              _connectError!,
-              style: TextStyle(color: theme.colorScheme.error),
-            ),
-          ),
       ],
     );
   }
@@ -589,6 +629,30 @@ class _BuskCard extends StatelessWidget {
             ),
           ],
         ),
+        const SizedBox(height: 8),
+        Text('AI drives', style: theme.textTheme.labelLarge),
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          children: [
+            for (final g in busk.designRig.groups)
+              FilterChip(
+                key: Key('ai-group:${g.id}'),
+                label: Text(g.label),
+                selected: !busk.excluded.contains(g.id),
+                onSelected: (on) => busk.setExcluded(g.id, !on),
+              ),
+          ],
+        ),
+        Text(
+          busk.excluded.isEmpty
+              ? 'Untick a group to run it by hand (looks, effects, special '
+                    'effects) while AI Busk keeps the rest.'
+              : 'By hand: ${busk.excluded.length} '
+                    'group${busk.excluded.length == 1 ? '' : 's'}. Their '
+                    'fixtures follow the busk pads and Control page.',
+          style: theme.textTheme.bodySmall,
+        ),
         Row(
           children: [
             const SizedBox(width: 110, child: Text('AI master')),
@@ -692,110 +756,113 @@ class _BiasCardState extends State<_BiasCard> {
   @override
   Widget build(BuildContext context) {
     final b = widget.busk.biases;
-    return _Section(
-      title: 'Biases',
-      children: [
-        _slider(
-          'Energy',
-          'Chill',
-          'Intense',
-          b.energy,
-          (v) => b.copyWith(energy: v),
-        ),
-        _slider(
-          'Movement',
-          'Still',
-          'Busy',
-          b.movement,
-          (v) => b.copyWith(movement: v),
-        ),
-        _slider(
-          'Colours',
-          'One',
-          'Rainbow',
-          b.colourVariety,
-          (v) => b.copyWith(colourVariety: v),
-        ),
-        _slider(
-          'Strobe',
-          'None',
-          'Lots',
-          b.strobe,
-          (v) => b.copyWith(strobe: v),
-        ),
-        _slider(
-          'Change rate',
-          'Slow',
-          'Often',
-          b.changeRate,
-          (v) => b.copyWith(changeRate: v),
-        ),
-        _slider(
-          'Beams',
-          'Texture',
-          'Beams',
-          b.beams,
-          (v) => b.copyWith(beams: v),
-        ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 16,
-          runSpacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            _Pick<PaletteLean>(
-              label: 'Palette',
-              value: b.palette,
-              values: PaletteLean.values,
-              onChanged: (v) => widget.busk.setBiases(b.copyWith(palette: v)),
-            ),
-            _Pick<BuskStyle>(
-              label: 'Style',
-              value: b.style,
-              values: BuskStyle.values,
-              onChanged: (v) => widget.busk.setBiases(b.copyWith(style: v)),
-            ),
-            _Pick<EventKind>(
-              label: 'Event',
-              value: b.event,
-              values: EventKind.values,
-              onChanged: (v) => widget.busk.setBiases(b.copyWith(event: v)),
-            ),
-          ],
-        ),
-        if (b.palette == PaletteLean.brand)
-          TextField(
-            controller: _brand,
-            decoration: const InputDecoration(
-              labelText: 'Brand colours',
-              helperText: 'Hex colours, e.g. #ffd700 #f4c2c2',
-            ),
-            onSubmitted: (text) => widget.busk.setBiases(
-              b.copyWith(
-                brandColours: [
-                  for (final m in RegExp(
-                    r'#?([0-9a-fA-F]{6})',
-                  ).allMatches(text))
-                    Rgb.hex(m[1]!),
-                ],
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _slider(
+            'Energy',
+            'Chill',
+            'Intense',
+            b.energy,
+            (v) => b.copyWith(energy: v),
+          ),
+          _slider(
+            'Movement',
+            'Still',
+            'Busy',
+            b.movement,
+            (v) => b.copyWith(movement: v),
+          ),
+          _slider(
+            'Colours',
+            'One',
+            'Rainbow',
+            b.colourVariety,
+            (v) => b.copyWith(colourVariety: v),
+          ),
+          _slider(
+            'Strobe',
+            'None',
+            'Lots',
+            b.strobe,
+            (v) => b.copyWith(strobe: v),
+          ),
+          _slider(
+            'Change rate',
+            'Slow',
+            'Often',
+            b.changeRate,
+            (v) => b.copyWith(changeRate: v),
+          ),
+          _slider(
+            'Beams',
+            'Texture',
+            'Beams',
+            b.beams,
+            (v) => b.copyWith(beams: v),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 16,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              _Pick<PaletteLean>(
+                label: 'Palette',
+                value: b.palette,
+                values: PaletteLean.values,
+                onChanged: (v) => widget.busk.setBiases(b.copyWith(palette: v)),
+              ),
+              _Pick<BuskStyle>(
+                label: 'Style',
+                value: b.style,
+                values: BuskStyle.values,
+                onChanged: (v) => widget.busk.setBiases(b.copyWith(style: v)),
+              ),
+              _Pick<EventKind>(
+                label: 'Event',
+                value: b.event,
+                values: EventKind.values,
+                onChanged: (v) => widget.busk.setBiases(b.copyWith(event: v)),
+              ),
+            ],
+          ),
+          if (b.palette == PaletteLean.brand)
+            TextField(
+              controller: _brand,
+              decoration: const InputDecoration(
+                labelText: 'Brand colours',
+                helperText: 'Hex colours, e.g. #ffd700 #f4c2c2',
+              ),
+              onSubmitted: (text) => widget.busk.setBiases(
+                b.copyWith(
+                  brandColours: [
+                    for (final m in RegExp(
+                      r'#?([0-9a-fA-F]{6})',
+                    ).allMatches(text))
+                      Rgb.hex(m[1]!),
+                  ],
+                ),
               ),
             ),
+          TextField(
+            controller: _note,
+            decoration: const InputDecoration(
+              labelText: 'Note for Claude',
+              helperText: 'e.g. "first dance: slow and romantic, soft pinks"',
+            ),
+            onSubmitted: (text) =>
+                widget.busk.setBiases(b.copyWith(note: text.trim())),
           ),
-        TextField(
-          controller: _note,
-          decoration: const InputDecoration(
-            labelText: 'Note for Claude',
-            helperText: 'e.g. "first dance: slow and romantic, soft pinks"',
+          const SizedBox(height: 4),
+          Text(
+            'Biases are saved and used for the next design; press Redesign to apply them to this song.',
+            style: Theme.of(context).textTheme.bodySmall,
           ),
-          onSubmitted: (text) =>
-              widget.busk.setBiases(b.copyWith(note: text.trim())),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          'Biases are saved and used for the next design; press Redesign to apply them to this song.',
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -835,15 +902,16 @@ class _Pick<T extends Enum> extends StatelessWidget {
   );
 }
 
-class _ClaudeCard extends StatefulWidget {
-  const _ClaudeCard({required this.settings});
+/// The Claude API key and design settings (on the Patch page).
+class ClaudeSettingsCard extends StatefulWidget {
+  const ClaudeSettingsCard({super.key, required this.settings});
   final AppSettings settings;
 
   @override
-  State<_ClaudeCard> createState() => _ClaudeCardState();
+  State<ClaudeSettingsCard> createState() => _ClaudeCardState();
 }
 
-class _ClaudeCardState extends State<_ClaudeCard> {
+class _ClaudeCardState extends State<ClaudeSettingsCard> {
   late final _key = TextEditingController(text: widget.settings.claudeApiKey);
   bool _show = false;
 
@@ -865,7 +933,9 @@ class _ClaudeCardState extends State<_ClaudeCard> {
           decoration: InputDecoration(
             labelText: 'Claude API key',
             helperText: s.effectiveClaudeKey.isEmpty
-                ? 'From console.anthropic.com. Without a key AI Busk uses its built-in looks.'
+                ? 'From console.anthropic.com. Used by AI Busk and the AI '
+                      'special effect generator; without it AI Busk uses its '
+                      'built-in looks.'
                 : 'Key saved on this device only.',
             suffixIcon: IconButton(
               icon: Icon(_show ? Icons.visibility_off : Icons.visibility),

@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -148,6 +149,7 @@ class RigController extends ChangeNotifier {
   List<Scene> _scenes = [];
   List<FixtureGroup> _groups = [];
   List<EffectPreset> _effectPresets = [];
+  List<SpecialEffect> _specialEffects = [];
   Map<String, dynamic> _extensions = const {};
 
   // Live group state: not saved.
@@ -172,6 +174,41 @@ class RigController extends ChangeNotifier {
   /// Effects saved in this event.
   List<EffectPreset> get effectPresets => List.unmodifiable(_effectPresets);
 
+  /// Special effects made with the AI generator, saved in this event.
+  List<SpecialEffect> get specialEffects => List.unmodifiable(_specialEffects);
+
+  /// Saves [fx] (replacing one with the same id), giving it an id if it
+  /// has none. Returns the saved effect.
+  SpecialEffect saveSpecialEffect(SpecialEffect fx) {
+    final saved = fx.id.isEmpty
+        ? fx.copyWith(id: 'sfx-${ShowEvent.newId().substring(0, 8)}')
+        : fx;
+    final i = _specialEffects.indexWhere((e) => e.id == saved.id);
+    _specialEffects = [..._specialEffects];
+    if (i < 0) {
+      _specialEffects.add(saved);
+    } else {
+      _specialEffects[i] = saved;
+    }
+    _eventChanged();
+    return saved;
+  }
+
+  void renameSpecialEffect(String id, String name) {
+    _specialEffects = [
+      for (final e in _specialEffects) e.id == id ? e.copyWith(name: name) : e,
+    ];
+    _eventChanged();
+  }
+
+  void deleteSpecialEffect(String id) {
+    _specialEffects = [
+      for (final e in _specialEffects)
+        if (e.id != id) e,
+    ];
+    _eventChanged();
+  }
+
   FixtureGroup? group(String id) =>
       _groups.where((g) => g.id == id).firstOrNull;
 
@@ -182,6 +219,29 @@ class RigController extends ChangeNotifier {
     revision++;
     notifyListeners();
   }
+
+  /// Everything a saved AI Busk design depends on besides the song and the
+  /// biases: the patch (modes, addresses, invert, pan/tilt limits), where
+  /// each fixture sits, the venue and the groups. AI Busk keys designs on
+  /// it, so any change here makes saved designs out of date and the song is
+  /// designed again the next time it is queued.
+  String get designSetup {
+    if (_setupRevision != revision) {
+      _setupRevision = revision;
+      _setupCache = jsonEncode({
+        'fixtures': [
+          for (final e in _patch)
+            EventFixture(e, placement: _placements[e.id]).toJson(),
+        ],
+        'venue': venue.toJson(),
+        'groups': [for (final g in _groups) g.toJson()],
+      });
+    }
+    return _setupCache;
+  }
+
+  int _setupRevision = -1;
+  String _setupCache = '';
 
   /// The live patch (what the engine is using).
   List<FixturePatchEntry> get patch => List.unmodifiable(_patch);
@@ -432,6 +492,23 @@ class RigController extends ChangeNotifier {
     if (frame == null || i < 0 || i >= frame.length) return null;
     return frame[i];
   }
+
+  /// Sets fixture [id]'s pan/tilt limits (the rest of the patch stays).
+  void setLimits(String id, PanTiltLimits limits) {
+    applyPatch([
+      for (final e in _patch) e.id == id ? e.copyWith(limits: limits) : e,
+    ]);
+    if (limits.isNone && _sweep?.id == id) stopSweep();
+  }
+
+  /// Moving fixtures other than [id] that have limits to copy.
+  List<({String id, String label, PanTiltLimits limits})> limitSources(
+    String id,
+  ) => [
+    for (final e in _patch)
+      if (e.id != id && !e.limits.isNone)
+        (id: e.id, label: e.label, limits: e.limits),
+  ];
 
   /// Replaces the patch if it is valid. Returns the problems otherwise and
   /// leaves the live patch alone. Manual settings carry over by fixture id,
@@ -696,9 +773,12 @@ class RigController extends ChangeNotifier {
     });
   }
 
-  /// Puts every fixture back to what the manual control pages set.
-  void restoreManual() {
+  /// Puts every fixture (or only [ids]) back to what the manual control
+  /// pages set.
+  void restoreManual([Iterable<String>? ids]) {
+    final only = ids?.toSet();
     for (final e in _patch) {
+      if (only != null && !only.contains(e.id)) continue;
       engine.send(
         SetFixtureState(
           e.id,
@@ -948,18 +1028,6 @@ class RigController extends ChangeNotifier {
         !_focusingByHand.contains(id);
   }
 
-  /// The guided calibration steps for fixture [id] in this venue.
-  FocusCalibrationPlan? focusPlan(String id) {
-    final o = focusOptics(id);
-    if (o == null) return null;
-    return FocusCalibrationPlan.build(
-      o,
-      placement: _placements[id],
-      venue: venue,
-      limits: entry(id)?.limits ?? PanTiltLimits.none,
-    );
-  }
-
   /// Where fixture [id]'s beam lands from where its head points now (its
   /// manual pan/tilt): a surface, or a room object in the way such as the
   /// mirror ball, and how far that is. Null without a placement, or if the
@@ -1011,46 +1079,40 @@ class RigController extends ChangeNotifier {
     return FixtureState(channels: Map.of(m.raw), fine: Map.of(m.fine));
   }
 
-  /// Sets up fixture [id] for calibration [step]: aims it at the step's
-  /// target, sets zoom, puts in the step's gobo, prism or frost and takes
-  /// the rest out, and opens the dimmer if it is dark. Returns false if the
-  /// target can't be reached (the optics are still set).
-  bool prepareFocusStep(String id, FocusCalibrationStep step) {
+  /// Sets fixture [id]'s zoom (0–1 of the channel) and puts exactly
+  /// [inBeam] (gobo wheels, prisms) in the beam, every other element out.
+  /// Opens the dimmer if it is dark, so the beam shows while focusing.
+  void setFocusBeam(String id, {double? zoom, Iterable<String>? inBeam}) {
     final o = focusOptics(id);
-    if (o == null) return false;
-    beginHandFocus(id);
-    final set = o.setup(step.zoom, step.inBeam);
+    if (o == null) return;
+    final now = manualOptics(id);
+    final set = o.setup(zoom ?? now.zoom, inBeam ?? now.elements.keys);
     set.channels.forEach((k, v) => setRaw(id, k, v, fine: set.fine[k]));
     if ((manual(id).intensity ?? 0) <= 0) setIntensity(id, 1);
-    final t = step.target;
-    return t == null || aimAt(id, t.point);
   }
 
-  /// Saves the current focus of fixture [id] as sharp, for where its beam
-  /// lands now (or at [distance] metres, measured by hand, when it isn't
-  /// placed). Returns the saved point, or null without a throw distance.
-  FocusPoint? saveFocusPoint(String id, {double? distance, String? label}) {
-    final e = entry(id);
-    if (e == null || focusOptics(id) == null) return null;
-    final hit = beamHit(id);
-    final d = distance ?? hit?.distance;
+  /// Which open-beam table fixture [id]'s zoom is nearer to now.
+  FocusZoom focusZoomNow(String id) {
+    final o = focusOptics(id);
+    if (o == null || o.zoomChannel == null) return FocusZoom.narrow;
+    final z = manualOptics(id).zoom;
+    return (z - o.narrowZoom).abs() <= 0.5 ? FocusZoom.narrow : FocusZoom.wide;
+  }
+
+  /// Fixture [id]'s focus calibration table: replaced wholesale (rows
+  /// edited, offsets set). Saved with the fixture and sent to auto focus.
+  void setFocusModel(String id, FocusModel m) => _setFocusModel(id, m);
+
+  /// Adds a row to fixture [id]'s [zoom] table from where its beam lands
+  /// now (or [distance] metres, measured by hand) and its focus now.
+  /// Returns the row, or null without a throw distance.
+  FocusRow? captureFocusRow(String id, FocusZoom zoom, {double? distance}) {
+    if (entry(id) == null || focusOptics(id) == null) return null;
+    final d = distance ?? beamHit(id)?.distance;
     if (d == null || d <= 0) return null;
-    final point = FocusPoint(
-      distance: d,
-      optics: manualOptics(id),
-      focus: manualFocus(id),
-      label: label ?? hit?.name ?? 'Measured',
-      at: DateTime.now(),
-    );
-    _setFocusModel(id, focusModel(id).withPoint(point));
-    return point;
-  }
-
-  /// Removes calibration point [index] from fixture [id]'s model.
-  void deleteFocusPoint(String id, int index) {
-    final m = focusModel(id);
-    if (index < 0 || index >= m.points.length) return;
-    _setFocusModel(id, m.withoutPoint(index));
+    final row = FocusRow(distance: d, focus: manualFocus(id));
+    _setFocusModel(id, focusModel(id).withRow(zoom, row));
+    return row;
   }
 
   /// Forgets fixture [id]'s focus calibration.
@@ -1072,7 +1134,7 @@ class RigController extends ChangeNotifier {
   }
 
   /// Other fixtures' calibrations that could be copied to [id]: same
-  /// profile, with points.
+  /// profile, with something in the table.
   List<String> calibrationSources(String id) {
     final e = entry(id);
     if (e == null) return const [];
@@ -1588,6 +1650,7 @@ class RigController extends ChangeNotifier {
     scenes: _scenes,
     groups: _groups,
     effects: _effectPresets,
+    specialEffects: _specialEffects,
     extensions: _extensionsWithCalibration(),
   );
 
@@ -1630,6 +1693,7 @@ class RigController extends ChangeNotifier {
     _scenes = List.of(event.scenes);
     _groups = List.of(event.groups);
     _effectPresets = List.of(event.effects);
+    _specialEffects = List.of(event.specialEffects);
     _running.clear();
     engine.send(const StopAllEffects());
     for (final id in _groupMasters.keys) {

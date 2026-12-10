@@ -213,7 +213,7 @@ class EffectLayer {
     PanTiltLimits limits = PanTiltLimits.none,
     double level = 1,
   }) {
-    final o = EffectMath.shape(spec.shape, spec.waveform, phase);
+    final o = EffectMath.shape(spec.shape, spec.waveform, phase, spec.path);
     double half(double sizeDeg, double travelDeg) =>
         travelDeg <= 0 ? 0 : sizeDeg / travelDeg / 2 * level;
     (double, double) fit(double c, double h, double min, double max) {
