@@ -304,7 +304,10 @@ class MusicController extends ChangeNotifier {
           fromSpotify = await sp.nowPlaying();
           songError = null;
         } on SpotifyException catch (e) {
-          songError = e.message;
+          songError = e.message.startsWith('Spotify sign-in failed')
+              ? 'Spotify refused the saved sign-in (${e.message}). '
+                    'Reconnect Spotify in Settings.'
+              : e.message;
         } catch (e) {
           songError = 'Spotify: $e';
         }

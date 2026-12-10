@@ -165,6 +165,8 @@ void main() {
     final id = rig.scenes.single.id;
     await tester.longPress(find.byKey(Key('busk-look:$id')));
     await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.byKey(const Key('look-menu:rename')));
+    await tester.pump(const Duration(milliseconds: 500));
     await tester.enterText(find.byKey(const Key('name-field')), 'Chorus');
     await tester.tap(find.byKey(const Key('name-ok')));
     await tester.pump(const Duration(milliseconds: 500));
@@ -176,6 +178,35 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets('looks delete from the long-press menu, after asking', (
+    tester,
+  ) async {
+    await openBusk(tester);
+    final rig = rigOf(tester);
+    rig.captureScene('Look 1');
+    rig.captureScene('Look 2');
+    await tester.pump();
+    final id = rig.scenes.first.id;
+    Future<void> hold() async {
+      await tester.longPress(find.byKey(Key('busk-look:$id')));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byKey(const Key('look-menu:delete')));
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+
+    // Cancel keeps it.
+    await hold();
+    await tester.tap(find.text('Cancel'));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(rig.scenes, hasLength(2));
+
+    await hold();
+    await tester.tap(find.byKey(const Key('look-delete-ok')));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(rig.scenes.map((s) => s.name), ['Look 2']);
+    expect(find.byKey(Key('busk-look:$id')), findsNothing);
   });
 
   testWidgets('venue points get pads that aim the selected movers', (
