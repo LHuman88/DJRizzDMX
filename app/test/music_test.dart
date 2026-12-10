@@ -431,6 +431,48 @@ void main() {
     music.dispose();
   });
 
+  test('Spotify rate limit: the song comes from Windows and Spotify is '
+      'not asked again until Retry-After has passed', () async {
+    final calls = <String>[];
+    final music = MusicController(
+      settings: AppSettings(),
+      audio: FakeAudio(),
+      system: FixedSong(
+        const NowPlaying(title: 'Titanium', artist: 'David Guetta'),
+      ),
+    );
+    music.spotify = SpotifyClient(
+      clientId: 'abc',
+      tokens: SpotifyTokens(
+        accessToken: 'a',
+        refreshToken: 'r',
+        expiresAt: DateTime.now().add(const Duration(hours: 1)),
+      ),
+      transport:
+          (
+            method,
+            url, {
+            headers = const {},
+            body,
+            timeout = const Duration(seconds: 30),
+          }) async {
+            calls.add(url.path);
+            return const HttpResult(429, '', {'retry-after': '60'});
+          },
+    );
+    await music.pollSongForTest();
+    expect(music.nowPlaying!.title, 'Titanium');
+    expect(music.songError, contains('limiting requests'));
+    expect(music.songError, contains('Windows'));
+    expect(calls, hasLength(1));
+
+    await music.pollSongForTest();
+    await music.pollSongForTest();
+    expect(calls, hasLength(1));
+    expect(music.nowPlaying!.title, 'Titanium');
+    music.dispose();
+  });
+
   test(
     'AI Busk plays Claude\'s whole-song timeline from the song position',
     () async {
