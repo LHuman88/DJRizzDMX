@@ -5,22 +5,27 @@ import '../settings/app_settings.dart';
 import 'song_library.dart';
 import 'song_prep.dart';
 
-/// The Song prep card on the Music page: learning while songs play, and
+/// The Song prep card on the busk screen: what is being learned now, and
 /// a list (playlist, queue or saved songs) showing where each song
-/// stands, with prep for the whole list and a reset per song.
-class SongPrepCard extends StatelessWidget {
-  const SongPrepCard({
-    super.key,
-    required this.prep,
-    required this.settings,
-    this.folder,
-  });
+/// stands, with prep for the whole list and a reset per song. Learning
+/// and crossfade settings are on the Settings page ([SongLearningCard]).
+class SongPrepCard extends StatefulWidget {
+  const SongPrepCard({super.key, required this.prep, required this.settings});
 
   final SongPrep prep;
   final AppSettings settings;
 
-  /// Where song files are saved, shown to the operator.
-  final String? folder;
+  /// Rows shown before "Show all": a long library stays quick to draw.
+  static const pageSize = 25;
+
+  @override
+  State<SongPrepCard> createState() => _SongPrepCardState();
+}
+
+class _SongPrepCardState extends State<SongPrepCard> {
+  bool _all = false;
+
+  SongPrep get prep => widget.prep;
 
   @override
   Widget build(BuildContext context) {
@@ -51,25 +56,13 @@ class SongPrepCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('Song prep', style: theme.textTheme.titleLarge),
-            const SizedBox(height: 4),
             Text(
-              'Songs are learned as they play: tempo, beat grid and energy, '
-              'saved in each song\'s file. To learn a playlist before the '
-              'show, play it through with Beat input on (Spotify only plays '
-              'in real time, so each song takes its own length). Prep looks '
-              'up every song\'s lyrics timing and has Claude design it now. '
-              'Songs not learned are still designed live when they play.',
+              'Prep looks up every song\'s lyrics timing and has Claude '
+              'design it now. Songs not learned are still designed live '
+              'when they play. Learning settings are on the Settings page.',
               style: theme.textTheme.bodySmall,
             ),
-            SwitchListTile(
-              key: const Key('learn-songs'),
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Learn songs as they play'),
-              value: settings.learnSongs,
-              onChanged: (v) => settings.update((s) => s.learnSongs = v),
-            ),
-            _CrossfadeRow(settings: settings, fade: prep.music.crossfade),
+            const SizedBox(height: 4),
             _LearningNow(
               learning: learning,
               coverage: songs.learningCoverage,
@@ -186,19 +179,18 @@ class SongPrepCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 8),
-            for (final t in tracks)
+            for (final t in _all ? tracks : tracks.take(SongPrepCard.pageSize))
               _SongRow(track: t, prep: prep, rig: rig, learning: learning),
+            if (!_all && tracks.length > SongPrepCard.pageSize)
+              TextButton(
+                key: const Key('prep-show-all'),
+                onPressed: () => setState(() => _all = true),
+                child: Text('Show all ${tracks.length} songs'),
+              ),
             if (tracks.isEmpty)
               Text(
                 'No songs yet. Play songs with Beat input on, or pick a '
                 'playlist and press Prep all songs.',
-                style: theme.textTheme.bodySmall,
-              ),
-            const SizedBox(height: 8),
-            if (folder != null)
-              Text(
-                'Song files: $folder (one .djsong per song; rename them or '
-                'sort them into folders as you like)',
                 style: theme.textTheme.bodySmall,
               ),
             if (songs.unreadable.isNotEmpty)
@@ -224,6 +216,67 @@ class SongPrepCard extends StatelessWidget {
     }
     return key;
   }
+}
+
+/// Song learning settings, for the Settings page: learn as songs play,
+/// the Spotify crossfade, and where song files are kept.
+class SongLearningCard extends StatelessWidget {
+  const SongLearningCard({
+    super.key,
+    required this.prep,
+    required this.settings,
+    this.folder,
+  });
+
+  final SongPrep prep;
+  final AppSettings settings;
+
+  /// Where song files are saved, shown to the operator.
+  final String? folder;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([settings, prep.music.status]),
+    builder: (context, _) {
+      final theme = Theme.of(context);
+      return Card(
+        key: const Key('song-learning'),
+        margin: const EdgeInsets.only(bottom: 12),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('Song learning', style: theme.textTheme.titleLarge),
+              const SizedBox(height: 4),
+              Text(
+                'Songs are learned as they play: tempo, beat grid and '
+                'energy, saved in each song\'s file. To learn a playlist '
+                'before the show, play it through with the beat input on '
+                '(Spotify only plays in real time, so each song takes its '
+                'own length).',
+                style: theme.textTheme.bodySmall,
+              ),
+              SwitchListTile(
+                key: const Key('learn-songs'),
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Learn songs as they play'),
+                value: settings.learnSongs,
+                onChanged: (v) => settings.update((s) => s.learnSongs = v),
+              ),
+              _CrossfadeRow(settings: settings, fade: prep.music.crossfade),
+              if (folder != null)
+                Text(
+                  'Song files: $folder (one .djsong per song; rename them or '
+                  'sort them into folders as you like)',
+                  style: theme.textTheme.bodySmall,
+                ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
 }
 
 class _LearningNow extends StatelessWidget {

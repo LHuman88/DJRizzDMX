@@ -279,7 +279,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: SingleChildScrollView(
-            child: SongPrepCard(prep: prep, settings: settings, folder: '/x'),
+            child: SongPrepCard(prep: prep, settings: settings),
           ),
         ),
       ),

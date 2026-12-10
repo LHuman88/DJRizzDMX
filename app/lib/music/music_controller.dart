@@ -500,8 +500,46 @@ class MusicController extends ChangeNotifier {
     }
   }
 
+  /// Fires only when something other than the live meters changes: the
+  /// song, Spotify, the input source, lock or silence, errors. Widgets that
+  /// don't show meters listen to this, not to every audio frame.
+  Listenable get status => _statusSignal;
+  final _statusSignal = _Signal();
+  String _status = '';
+
+  String _statusKey() {
+    final np = nowPlaying;
+    return [
+      np?.title,
+      np?.artist,
+      np?.playing,
+      np?.playlist,
+      np?.upNext.join('|'),
+      np?.source,
+      songError,
+      spotify?.signedIn,
+      listening,
+      source,
+      isLocked,
+      state.silent,
+      audioError,
+      tempoScale,
+    ].join('\u0001');
+  }
+
+  @override
+  void notifyListeners() {
+    super.notifyListeners();
+    final k = _statusKey();
+    if (k != _status) {
+      _status = k;
+      _statusSignal.fire();
+    }
+  }
+
   @override
   void dispose() {
+    _statusSignal.dispose();
     _audioTimer?.cancel();
     _songTimer?.cancel();
     if (_tracker != null) audio.stop();
@@ -509,4 +547,8 @@ class MusicController extends ChangeNotifier {
     _trackChanged.close();
     super.dispose();
   }
+}
+
+class _Signal extends ChangeNotifier {
+  void fire() => notifyListeners();
 }

@@ -2,19 +2,16 @@ import 'package:dmx_engine/dmx_engine.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../rig_controller.dart';
-import '../settings/app_settings.dart';
-import 'music_page.dart' show ClaudeSettingsCard;
 
 /// Where each fixture sits: start address, universe and DMX mode (channel
 /// count). Edits go live as soon as the whole patch is valid; while it isn't,
 /// the problems are listed and the engine keeps the last good patch.
 class PatchPage extends StatefulWidget {
-  const PatchPage({super.key, required this.rig, this.settings});
+  const PatchPage({super.key, required this.rig});
 
   final RigController rig;
 
   /// For the Claude API key card at the bottom of the page.
-  final AppSettings? settings;
 
   @override
   State<PatchPage> createState() => _PatchPageState();
@@ -153,12 +150,6 @@ class _PatchPageState extends State<PatchPage> {
       key: const Key('patch-list'),
       padding: const EdgeInsets.all(16),
       buildDefaultDragHandles: false,
-      footer: widget.settings == null
-          ? null
-          : Padding(
-              padding: const EdgeInsets.only(top: 16),
-              child: ClaudeSettingsCard(settings: widget.settings!),
-            ),
       header: header,
       onReorderItem: _reorder,
       children: [

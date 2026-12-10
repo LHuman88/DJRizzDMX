@@ -12,10 +12,15 @@ import '../music/song_prep.dart';
 import '../music/song_prep_card.dart';
 import '../settings/app_settings.dart';
 
-/// AI Busk, beat sync, now playing, song prep and biases, as one column
-/// of cards for the busk screen. AI Busk comes first and gets the room;
-/// beat, now playing and song prep are compact, with their settings folded
-/// away.
+/// AI Busk, now playing, song prep and biases, as one column of cards for
+/// the busk screen. AI Busk comes first and gets the room; now playing is
+/// compact, song prep and biases fold away. The beat input sits in the
+/// busk screen's top bar ([BeatInputBar]); setup lives on the Settings
+/// page ([BeatSettingsCard], [SpotifySettingsCard], [ClaudeSettingsCard]).
+///
+/// Each card listens to what it shows, so the busk screen can keep the
+/// same card widgets across its own rebuilds (which come with every
+/// engine frame) and only the card that changed rebuilds.
 class MusicPanel extends StatelessWidget {
   const MusicPanel({
     super.key,
@@ -23,7 +28,6 @@ class MusicPanel extends StatelessWidget {
     required this.busk,
     required this.settings,
     this.prep,
-    this.songsFolder,
   });
 
   final MusicController music;
@@ -32,38 +36,36 @@ class MusicPanel extends StatelessWidget {
 
   /// Song prep and the song library; the card is left out without it.
   final SongPrep? prep;
-  final String? songsFolder;
 
   /// The cards, in order, for a list that scrolls them.
   List<Widget> cards() => [
-    _BuskCard(busk: busk, music: music),
-    _BeatCard(music: music),
-    _SongCard(music: music, settings: settings),
+    ListenableBuilder(
+      listenable: busk,
+      builder: (context, _) => _BuskCard(busk: busk, music: music),
+    ),
+    ListenableBuilder(
+      listenable: Listenable.merge([music.status, settings]),
+      builder: (context, _) => _SongCard(music: music, settings: settings),
+    ),
     if (prep != null)
       _Fold(
         key: const Key('fold:song-prep'),
         title: 'Song prep',
-        child: SongPrepCard(
-          prep: prep!,
-          settings: settings,
-          folder: songsFolder,
-        ),
+        child: SongPrepCard(prep: prep!, settings: settings),
       ),
     _Fold(
       key: const Key('fold:biases'),
       title: 'Biases',
-      child: _BiasCard(busk: busk),
+      child: ListenableBuilder(
+        listenable: busk,
+        builder: (context, _) => _BiasCard(busk: busk),
+      ),
     ),
   ];
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([music, busk, settings]),
-    builder: (context, _) => Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: cards(),
-    ),
-  );
+  Widget build(BuildContext context) =>
+      Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: cards());
 }
 
 /// A card that folds away, closed to start with.
@@ -87,6 +89,7 @@ class _Fold extends StatelessWidget {
 
 class _Section extends StatelessWidget {
   const _Section({
+    super.key,
     required this.title,
     required this.children,
     this.trailing,
@@ -131,15 +134,80 @@ class _Section extends StatelessWidget {
 
 // ---- Beat ----
 
-class _BeatCard extends StatefulWidget {
-  const _BeatCard({required this.music});
+/// The beat input for the busk screen's top bar: where the beat comes from
+/// (off, mic / line-in, PC audio) and whether it is locked. Listens to the
+/// music's status only, so it doesn't rebuild on every audio frame.
+class BeatInputBar extends StatelessWidget {
+  const BeatInputBar({super.key, required this.music});
   final MusicController music;
 
   @override
-  State<_BeatCard> createState() => _BeatCardState();
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: music.status,
+    builder: (context, _) {
+      final m = music;
+      final scheme = Theme.of(context).colorScheme;
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SegmentedButton<AudioSourceKind>(
+            key: const Key('audio-source'),
+            showSelectedIcon: false,
+            style: SegmentedButton.styleFrom(
+              minimumSize: const Size(0, 56),
+              visualDensity: VisualDensity.compact,
+            ),
+            segments: [
+              const ButtonSegment(
+                value: AudioSourceKind.off,
+                icon: Icon(Icons.mic_off),
+                tooltip: 'Beat input off',
+              ),
+              const ButtonSegment(
+                value: AudioSourceKind.input,
+                label: Text('Mic'),
+                icon: Icon(Icons.mic),
+                tooltip: 'Mic or line-in',
+              ),
+              if (Platform.isWindows)
+                const ButtonSegment(
+                  value: AudioSourceKind.loopback,
+                  label: Text('PC'),
+                  icon: Icon(Icons.speaker),
+                  tooltip: 'PC audio',
+                ),
+            ],
+            selected: {m.source},
+            onSelectionChanged: (v) => m.listen(v.first),
+          ),
+          const SizedBox(width: 6),
+          _LockChip(music: m),
+          if (m.audioError != null)
+            Tooltip(
+              message: m.audioError!,
+              child: Icon(
+                Icons.error_outline,
+                key: const Key('audio-error'),
+                color: scheme.error,
+              ),
+            ),
+        ],
+      );
+    },
+  );
 }
 
-class _BeatCardState extends State<_BeatCard> {
+/// Beat input setup for the Settings page: the input device, meters to
+/// check the signal, half/double feel and the latency trim.
+class BeatSettingsCard extends StatefulWidget {
+  const BeatSettingsCard({super.key, required this.music});
+  final MusicController music;
+
+  @override
+  State<BeatSettingsCard> createState() => _BeatSettingsCardState();
+}
+
+class _BeatSettingsCardState extends State<BeatSettingsCard> {
   List<AudioDeviceInfo> _devices = const [];
 
   @override
@@ -154,7 +222,12 @@ class _BeatCardState extends State<_BeatCard> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.music,
+    builder: (context, _) => _build(context),
+  );
+
+  Widget _build(BuildContext context) {
     final m = widget.music;
     final s = m.state;
     final scheme = Theme.of(context).colorScheme;
@@ -164,150 +237,81 @@ class _BeatCardState extends State<_BeatCard> {
         if (d.loopback == (kind == AudioSourceKind.loopback)) d,
     ];
     return _Section(
-      title: 'Beat',
-      compact: true,
+      title: 'Beat input',
       trailing: _LockChip(music: m),
       children: [
-        Row(
-          children: [
-            Text(
-              s.bpm > 0 ? m.bpm.toStringAsFixed(1) : '—',
-              key: const Key('bpm'),
-              style: Theme.of(context).textTheme.headlineSmall,
-            ),
-            const SizedBox(width: 6),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('BPM'),
-                if (m.listening && s.bpm > 0)
-                  Text(
-                    'Confidence ${(s.confidence * 100).round()}%',
-                    key: const Key('beat-confidence'),
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-              ],
-            ),
-            const Spacer(),
-            for (var i = 0; i < 4; i++)
-              Container(
-                width: 16,
-                height: 16,
-                margin: const EdgeInsets.only(left: 6),
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: m.isLocked && s.beatInBar == i
-                      ? (i == 0 ? scheme.primary : scheme.secondary)
-                      : scheme.surfaceContainerHighest,
-                ),
-              ),
-          ],
+        Text(
+          'Turn the input on and off from the busk screen\'s top bar. '
+          '${Platform.isWindows ? 'PC audio listens to whatever this PC plays (Spotify, DJ software). ' : ''}'
+          'Mic / line-in hears the room or a feed from the mixer, the '
+          'cleanest beat.',
+          style: Theme.of(context).textTheme.bodySmall,
         ),
-        const SizedBox(height: 6),
-        SegmentedButton<AudioSourceKind>(
-          key: const Key('audio-source'),
-          style: SegmentedButton.styleFrom(
-            visualDensity: VisualDensity.compact,
+        const SizedBox(height: 8),
+        if (kind == AudioSourceKind.off)
+          const Text('Beat input is off.')
+        else if (devicesForKind.length > 1)
+          DropdownButton<String>(
+            key: const Key('audio-device'),
+            isExpanded: true,
+            value: devicesForKind.any((d) => d.id == m.settings.audioDeviceId)
+                ? m.settings.audioDeviceId
+                : '',
+            items: [
+              const DropdownMenuItem(value: '', child: Text('Default device')),
+              for (final d in devicesForKind)
+                DropdownMenuItem(value: d.id, child: Text(d.name)),
+            ],
+            onChanged: (id) => m.listen(kind, deviceId: id ?? ''),
           ),
-          segments: [
-            const ButtonSegment(
-              value: AudioSourceKind.off,
-              label: Text('Off'),
-              icon: Icon(Icons.mic_off),
-            ),
-            const ButtonSegment(
-              value: AudioSourceKind.input,
-              label: Text('Mic / line-in'),
-              icon: Icon(Icons.mic),
-            ),
-            if (Platform.isWindows)
-              const ButtonSegment(
-                value: AudioSourceKind.loopback,
-                label: Text('PC audio'),
-                icon: Icon(Icons.speaker),
-              ),
-          ],
-          selected: {kind},
-          onSelectionChanged: (v) => m.listen(v.first),
-        ),
         if (m.audioError != null)
           Padding(
             padding: const EdgeInsets.only(top: 6),
             child: Text(m.audioError!, style: TextStyle(color: scheme.error)),
           ),
-        ExpansionTile(
-          key: const Key('beat-settings'),
-          tilePadding: EdgeInsets.zero,
-          dense: true,
-          title: const Text('Meters and beat settings'),
+        if (m.listening && s.bpm > 0)
+          Text(
+            '${m.bpm.toStringAsFixed(1)} BPM · confidence '
+            '${(s.confidence * 100).round()}%',
+            key: const Key('beat-confidence'),
+          ),
+        _Meter(label: 'Energy', value: s.energy, color: scheme.tertiary),
+        _Meter(label: 'Bass', value: s.low, color: Colors.redAccent),
+        _Meter(label: 'Mids', value: s.mid, color: Colors.amber),
+        _Meter(label: 'Highs', value: s.high, color: Colors.lightBlueAccent),
+        const SizedBox(height: 8),
+        Row(
           children: [
-            if (kind != AudioSourceKind.off && devicesForKind.length > 1)
-              DropdownButton<String>(
-                isExpanded: true,
-                value:
-                    devicesForKind.any((d) => d.id == m.settings.audioDeviceId)
-                    ? m.settings.audioDeviceId
-                    : '',
-                items: [
-                  const DropdownMenuItem(
-                    value: '',
-                    child: Text('Default device'),
-                  ),
-                  for (final d in devicesForKind)
-                    DropdownMenuItem(value: d.id, child: Text(d.name)),
-                ],
-                onChanged: (id) => m.listen(kind, deviceId: id ?? ''),
+            const Text('Feel'),
+            const SizedBox(width: 12),
+            SegmentedButton<double>(
+              key: const Key('beat-feel'),
+              segments: const [
+                ButtonSegment(value: 0.5, label: Text('Half')),
+                ButtonSegment(value: 1, label: Text('Normal')),
+                ButtonSegment(value: 2, label: Text('Double')),
+              ],
+              selected: {m.tempoScale},
+              onSelectionChanged: (v) => m.setHalfDouble(v.first),
+            ),
+          ],
+        ),
+        Row(
+          children: [
+            const SizedBox(width: 110, child: Text('Latency trim')),
+            Expanded(
+              child: Slider(
+                key: const Key('latency'),
+                value: m.settings.latencyMs,
+                max: 300,
+                divisions: 30,
+                label: '${m.settings.latencyMs.round()} ms',
+                onChanged: m.setLatency,
               ),
-            _Meter(label: 'Energy', value: s.energy, color: scheme.tertiary),
-            _Meter(label: 'Bass', value: s.low, color: Colors.redAccent),
-            _Meter(label: 'Mids', value: s.mid, color: Colors.amber),
-            _Meter(
-              label: 'Highs',
-              value: s.high,
-              color: Colors.lightBlueAccent,
             ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                const Text('Feel'),
-                const SizedBox(width: 12),
-                SegmentedButton<double>(
-                  segments: const [
-                    ButtonSegment(value: 0.5, label: Text('Half')),
-                    ButtonSegment(value: 1, label: Text('Normal')),
-                    ButtonSegment(value: 2, label: Text('Double')),
-                  ],
-                  selected: {m.tempoScale},
-                  onSelectionChanged: (v) => m.setHalfDouble(v.first),
-                ),
-              ],
-            ),
-            Row(
-              children: [
-                const SizedBox(width: 110, child: Text('Latency trim')),
-                Expanded(
-                  child: Slider(
-                    value: m.settings.latencyMs,
-                    max: 300,
-                    divisions: 30,
-                    label: '${m.settings.latencyMs.round()} ms',
-                    onChanged: m.setLatency,
-                  ),
-                ),
-                SizedBox(
-                  width: 60,
-                  child: Text('${m.settings.latencyMs.round()} ms'),
-                ),
-              ],
-            ),
-            Text(
-              Platform.isWindows
-                  ? 'PC audio listens to whatever this PC plays (Spotify, DJ '
-                        'software). Mic / line-in hears the room or a feed '
-                        'from the mixer.'
-                  : 'Plug a feed from the mixer into the line-in for the '
-                        'cleanest beat, or use the microphone.',
-              style: Theme.of(context).textTheme.bodySmall,
+            SizedBox(
+              width: 60,
+              child: Text('${m.settings.latencyMs.round()} ms'),
             ),
           ],
         ),
@@ -366,50 +370,17 @@ class _Meter extends StatelessWidget {
 
 // ---- Now playing ----
 
-class _SongCard extends StatefulWidget {
+class _SongCard extends StatelessWidget {
   const _SongCard({required this.music, required this.settings});
   final MusicController music;
   final AppSettings settings;
 
   @override
-  State<_SongCard> createState() => _SongCardState();
-}
-
-class _SongCardState extends State<_SongCard> {
-  late final _clientId = TextEditingController(
-    text: widget.settings.spotifyClientId,
-  );
-  bool _connecting = false;
-  String? _connectError;
-
-  @override
-  void dispose() {
-    _clientId.dispose();
-    super.dispose();
-  }
-
-  Future<void> _connect() async {
-    setState(() {
-      _connecting = true;
-      _connectError = null;
-    });
-    await widget.settings.update(
-      (s) => s.spotifyClientId = _clientId.text.trim(),
-    );
-    try {
-      await widget.music.connectSpotify();
-    } catch (e) {
-      _connectError = '$e';
-    }
-    if (mounted) setState(() => _connecting = false);
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final m = widget.music;
+    final m = music;
     final np = m.nowPlaying;
     final theme = Theme.of(context);
-    final signedIn = widget.settings.spotifyRefreshToken.isNotEmpty;
+    final signedIn = settings.spotifyRefreshToken.isNotEmpty;
     return _Section(
       title: 'Now playing',
       compact: true,
@@ -418,7 +389,7 @@ class _SongCardState extends State<_SongCard> {
           Text(
             Platform.isWindows || signedIn
                 ? 'Nothing playing yet.'
-                : 'Connect Spotify below to see the song on iPad.',
+                : 'Connect Spotify in Settings to see the song on iPad.',
           )
         else ...[
           Text.rich(
@@ -448,51 +419,115 @@ class _SongCardState extends State<_SongCard> {
         ],
         if (m.songError != null)
           Text(m.songError!, style: TextStyle(color: theme.colorScheme.error)),
-        ExpansionTile(
-          key: const Key('spotify-settings'),
-          tilePadding: EdgeInsets.zero,
-          dense: true,
-          title: Text(signedIn ? 'Spotify: connected' : 'Spotify (optional)'),
-          children: [
-            Text(
-              'Adds the playlist name and the next songs in the queue, so AI '
-              'Busk can design ahead. Windows already shows the song without '
-              'this.',
-              style: theme.textTheme.bodySmall,
-            ),
-            const SizedBox(height: 8),
-            if (!signedIn) ...[
-              TextField(
-                controller: _clientId,
-                decoration: const InputDecoration(
-                  labelText: 'Spotify app Client ID',
-                  helperText: 'From developer.spotify.com. Redirect URI: http://127.0.0.1/callback',
-                ),
-              ),
-              const SizedBox(height: 8),
-              FilledButton.icon(
-                onPressed: _connecting ? null : _connect,
-                icon: const Icon(Icons.link),
-                label: Text(
-                  _connecting ? 'Waiting for the browser…' : 'Connect Spotify',
-                ),
-              ),
-            ] else
-              OutlinedButton.icon(
-                onPressed: m.disconnectSpotify,
-                icon: const Icon(Icons.link_off),
-                label: const Text('Disconnect Spotify'),
-              ),
-            if (_connectError != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  _connectError!,
-                  style: TextStyle(color: theme.colorScheme.error),
-                ),
-              ),
-          ],
+      ],
+    );
+  }
+}
+
+/// Spotify sign-in, for the Settings page.
+class SpotifySettingsCard extends StatefulWidget {
+  const SpotifySettingsCard({
+    super.key,
+    required this.music,
+    required this.settings,
+  });
+  final MusicController music;
+  final AppSettings settings;
+
+  @override
+  State<SpotifySettingsCard> createState() => _SpotifySettingsCardState();
+}
+
+class _SpotifySettingsCardState extends State<SpotifySettingsCard> {
+  late final _clientId = TextEditingController(
+    text: widget.settings.spotifyClientId,
+  );
+  bool _connecting = false;
+  String? _connectError;
+
+  @override
+  void dispose() {
+    _clientId.dispose();
+    super.dispose();
+  }
+
+  Future<void> _connect() async {
+    setState(() {
+      _connecting = true;
+      _connectError = null;
+    });
+    await widget.settings.update(
+      (s) => s.spotifyClientId = _clientId.text.trim(),
+    );
+    try {
+      await widget.music.connectSpotify();
+    } catch (e) {
+      _connectError = '$e';
+    }
+    if (mounted) setState(() => _connecting = false);
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([widget.music.status, widget.settings]),
+    builder: (context, _) => _build(context),
+  );
+
+  Widget _build(BuildContext context) {
+    final m = widget.music;
+    final theme = Theme.of(context);
+    final signedIn = widget.settings.spotifyRefreshToken.isNotEmpty;
+    return _Section(
+      title: signedIn ? 'Spotify: connected' : 'Spotify (optional)',
+      children: [
+        Text(
+          'Adds the playlist name and the next songs in the queue, so AI '
+          'Busk can design ahead, and lists playlists for Song prep. '
+          'Windows already shows the song without this.',
+          style: theme.textTheme.bodySmall,
         ),
+        const SizedBox(height: 8),
+        if (!signedIn) ...[
+          TextField(
+            key: const Key('spotify-client-id'),
+            controller: _clientId,
+            decoration: const InputDecoration(
+              labelText: 'Spotify app Client ID',
+              helperText: 'From developer.spotify.com. Redirect URI: http://127.0.0.1/callback',
+            ),
+          ),
+          const SizedBox(height: 8),
+          FilledButton.icon(
+            key: const Key('spotify-connect'),
+            onPressed: _connecting ? null : _connect,
+            icon: const Icon(Icons.link),
+            label: Text(
+              _connecting ? 'Waiting for the browser…' : 'Connect Spotify',
+            ),
+          ),
+        ] else
+          OutlinedButton.icon(
+            key: const Key('spotify-disconnect'),
+            onPressed: m.disconnectSpotify,
+            icon: const Icon(Icons.link_off),
+            label: const Text('Disconnect Spotify'),
+          ),
+        if (m.songError != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              m.songError!,
+              style: TextStyle(color: theme.colorScheme.error),
+            ),
+          ),
+        if (_connectError != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              _connectError!,
+              style: TextStyle(color: theme.colorScheme.error),
+            ),
+          ),
       ],
     );
   }
@@ -665,7 +700,7 @@ class _BuskCard extends StatelessWidget {
           ],
         ),
         Text(
-          music.isLocked ? 'Following the live beat.' : 'No live beat: running at the song\'s tempo. Turn on Beat input above to lock to the music.',
+          music.isLocked ? 'Following the live beat.' : 'No live beat: running at the song\'s tempo. Turn on the beat input in the top bar to lock to the music.',
           style: theme.textTheme.bodySmall,
         ),
       ],
@@ -902,7 +937,7 @@ class _Pick<T extends Enum> extends StatelessWidget {
   );
 }
 
-/// The Claude API key and design settings (on the Patch page).
+/// The Claude API key and design settings (on the Settings page).
 class ClaudeSettingsCard extends StatefulWidget {
   const ClaudeSettingsCard({super.key, required this.settings});
   final AppSettings settings;
@@ -922,9 +957,15 @@ class _ClaudeCardState extends State<ClaudeSettingsCard> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.settings,
+    builder: (context, _) => _build(context),
+  );
+
+  Widget _build(BuildContext context) {
     final s = widget.settings;
     return _Section(
+      key: const Key('claude-settings'),
       title: 'Claude',
       children: [
         TextField(

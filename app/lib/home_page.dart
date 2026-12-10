@@ -17,6 +17,7 @@ import 'pages/event_page.dart';
 import 'pages/groups_page.dart';
 import 'pages/output_page.dart';
 import 'pages/patch_page.dart';
+import 'pages/settings_page.dart';
 import 'pages/venue_page.dart';
 import 'rig_controller.dart';
 import 'settings/app_settings.dart';
@@ -70,6 +71,10 @@ class _HomePageState extends State<HomePage> {
   /// The busk screen's state, once the engine is up. For tests.
   @visibleForTesting
   BuskController? get busk => _busk;
+
+  /// Song prep and the song library, once the engine is up. For tests.
+  @visibleForTesting
+  SongPrep? get prep => _prep;
   String? _error;
   int _page = 0;
   String? _selectedId;
@@ -82,6 +87,7 @@ class _HomePageState extends State<HomePage> {
     (Icons.map_outlined, 'Venue'),
     (Icons.event_note, 'Event'),
     (Icons.settings_input_antenna, 'Output'),
+    (Icons.settings_outlined, 'Settings'),
   ];
 
   @override
@@ -260,13 +266,18 @@ class _HomePageState extends State<HomePage> {
         ai: aiBusk,
         settings: settings,
         prep: _prep,
-        songsFolder: _songsFolder,
       ),
       2 => GroupsPage(key: ValueKey('groups:${rig.eventId}'), rig: rig),
-      3 => PatchPage(key: ValueKey(rig.eventId), rig: rig, settings: settings),
+      3 => PatchPage(key: ValueKey(rig.eventId), rig: rig),
       4 => VenuePage(rig: rig),
       5 => EventPage(rig: rig, session: session),
-      _ => OutputPage(rig: rig, highlightId: _selectedId),
+      6 => OutputPage(rig: rig, highlightId: _selectedId),
+      _ => SettingsPage(
+        music: music,
+        settings: settings,
+        prep: _prep,
+        songsFolder: _songsFolder,
+      ),
     };
     return LayoutBuilder(
       builder: (context, box) {
