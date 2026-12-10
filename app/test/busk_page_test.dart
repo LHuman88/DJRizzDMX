@@ -93,6 +93,113 @@ void main() {
     expect(fake.engine.frames[2]!.sublist(0, 4), [255, 0, 0, 255]);
   });
 
+  testWidgets('controls the selection cannot use are greyed out', (
+    tester,
+  ) async {
+    final fake = await openBusk(tester);
+    bool enabled(String key) =>
+        tester
+            .widget<InkWell>(
+              find.descendant(
+                of: find.byKey(Key(key)),
+                matching: find.byType(InkWell),
+              ),
+            )
+            .onTap !=
+        null;
+    // Pars only: no movement, gobo, prism or frost.
+    await tester.tap(find.byKey(const Key('busk-group:pars')));
+    await tester.pump();
+    for (final k in [
+      'busk-fx:circle',
+      'busk-pos:fan',
+      'busk-gobo:pattern',
+      'busk-gobo:shake',
+      'busk-prism',
+      'busk-frost',
+    ]) {
+      expect(enabled(k), isFalse, reason: k);
+    }
+    for (final k in ['busk-color:Red', 'busk-int:Full', 'busk-fx:rainbow']) {
+      expect(enabled(k), isTrue, reason: k);
+    }
+    await tester.tap(find.byKey(const Key('busk-fx:circle')));
+    await tester.pump();
+    expect(fake.sent.whereType<StartEffect>(), isEmpty);
+
+    // Movers: everything is live.
+    await tester.tap(find.byKey(const Key('busk-group:movers')));
+    await tester.pump();
+    for (final k in [
+      'busk-fx:circle',
+      'busk-pos:fan',
+      'busk-gobo:pattern',
+      'busk-prism',
+      'busk-frost',
+    ]) {
+      expect(enabled(k), isTrue, reason: k);
+    }
+  });
+
+  testWidgets('gobo, prism and frost pads set the selection\'s optics', (
+    tester,
+  ) async {
+    await openBusk(tester);
+    final busk = buskOf(tester);
+    final rig = busk.rig;
+    await tester.tap(find.byKey(const Key('busk-group:movers')));
+    await tester.pump();
+    final prisms = [
+      for (final id in busk.selectedFixtures)
+        if (busk.capsOf(id)!.prismChannel != null) id,
+    ];
+    final frosts = [
+      for (final id in busk.selectedFixtures)
+        if (busk.capsOf(id)!.frostChannel != null) id,
+    ];
+    final gobos = [
+      for (final id in busk.selectedFixtures)
+        if (busk.capsOf(id)!.hasGobos) id,
+    ];
+    expect(prisms, isNotEmpty);
+    expect(frosts, isNotEmpty);
+    expect(gobos, isNotEmpty);
+
+    await tester.tap(find.byKey(const Key('busk-prism')));
+    await tester.pump();
+    expect(busk.prismOnSelection, isTrue);
+    for (final id in prisms) {
+      final c = busk.capsOf(id)!;
+      expect(rig.manual(id).raw[c.prismChannel], c.prismOn);
+    }
+    await tester.tap(find.byKey(const Key('busk-prism')));
+    await tester.pump();
+    expect(busk.prismOnSelection, isFalse);
+    for (final id in prisms) {
+      expect(rig.manual(id).raw[busk.capsOf(id)!.prismChannel], isNull);
+    }
+
+    await tester.tap(find.byKey(const Key('busk-frost')));
+    await tester.pump();
+    expect(busk.frostOnSelection, isTrue);
+
+    // Each press of Gobo steps on through the wheel.
+    await tester.tap(find.byKey(const Key('busk-gobo:pattern')));
+    await tester.pump();
+    final c = busk.capsOf(gobos.first)!;
+    final first = rig.manual(gobos.first).raw[c.goboChannel];
+    expect(c.goboPatterns, contains(first));
+    expect(busk.goboOnSelection(), GoboChoice.pattern);
+    await tester.tap(find.byKey(const Key('busk-gobo:pattern')));
+    await tester.pump();
+    if (c.goboPatterns.length > 1) {
+      expect(rig.manual(gobos.first).raw[c.goboChannel], isNot(first));
+    }
+    await tester.tap(find.byKey(const Key('busk-gobo:open')));
+    await tester.pump();
+    expect(busk.goboOnSelection(), GoboChoice.open);
+  });
+
   testWidgets('flash is held only while pressed', (tester) async {
     final fake = await openBusk(tester);
     final gesture = await tester.startGesture(

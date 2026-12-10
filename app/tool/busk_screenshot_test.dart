@@ -60,6 +60,10 @@ void main() {
       }
       await tester.pump(const Duration(milliseconds: 300));
     }
+    // SELECT=pars: shows the controls a group can't use greyed out.
+    if (Platform.environment['SELECT'] case final g?) {
+      await tester.tap(find.byKey(Key('busk-group:$g')));
+    }
     await tester.pump(const Duration(milliseconds: 300));
     final out = Platform.environment['OUT'] ?? '/tmp/busk-1080p.png';
     await tester.runAsync(() async {

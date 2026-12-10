@@ -422,6 +422,10 @@ class _Content extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scenes = rig.scenes;
+    // Controls no fixture in the selection can use are greyed out.
+    final can = busk.selectionAbilities;
+    VoidCallback? ifCan(BuskAbility a, VoidCallback f) =>
+        can.contains(a) ? f : null;
     return SingleChildScrollView(
       key: const Key('busk-content'),
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
@@ -470,7 +474,7 @@ class _Content extends StatelessWidget {
                   height: 44,
                   color: _toColor(c.rgb),
                   darkText: c.rgb.g > 0.6 || (c.rgb.r > 0.9 && c.rgb.b > 0.6),
-                  onTap: () => busk.setColor(c.rgb),
+                  onTap: ifCan(BuskAbility.color, () => busk.setColor(c.rgb)),
                 ),
             ],
           ),
@@ -498,7 +502,10 @@ class _Content extends StatelessWidget {
                           label: label,
                           width: 60,
                           height: 48,
-                          onTap: () => busk.setIntensity(v),
+                          onTap: ifCan(
+                            BuskAbility.intensity,
+                            () => busk.setIntensity(v),
+                          ),
                         ),
                     ],
                   ),
@@ -521,7 +528,10 @@ class _Content extends StatelessWidget {
                           label: label,
                           width: 80,
                           height: 48,
-                          onTap: () => busk.setPosition(id),
+                          onTap: ifCan(
+                            BuskAbility.movement,
+                            () => busk.setPosition(id),
+                          ),
                         ),
                       // The venue's own points (Venue page): aim the
                       // selected movers there.
@@ -533,7 +543,7 @@ class _Content extends StatelessWidget {
                           width: 124,
                           height: 48,
                           color: const Color(0xFF16303A),
-                          onTap: () {
+                          onTap: ifCan(BuskAbility.movement, () {
                             if (busk.aimAt(p.point) == 0) {
                               ScaffoldMessenger.maybeOf(context)?.showSnackBar(
                                 SnackBar(
@@ -544,7 +554,7 @@ class _Content extends StatelessWidget {
                                 ),
                               );
                             }
-                          },
+                          }),
                         ),
                     ],
                   ),
@@ -606,7 +616,10 @@ class _Content extends StatelessWidget {
                         height: 48,
                         lit: busk.activeOnSelection(k) != null,
                         dim: busk.isRunning(k),
-                        onTap: () => busk.toggleEffect(k),
+                        onTap: ifCan(
+                          BuskAbility.forFamily(family),
+                          () => busk.toggleEffect(k),
+                        ),
                       ),
                   if (family == BuskEffectFamily.intensity)
                     SegmentedButton<double>(
@@ -628,6 +641,70 @@ class _Content extends StatelessWidget {
                     ),
                   if (family == BuskEffectFamily.color)
                     _ChaseColors(busk: busk),
+                  if (family == BuskEffectFamily.color) ...[
+                    // Beam: gobo wheel, prism and frost, on this row so the
+                    // centre zone still fits a 1080p screen.
+                    const SizedBox(width: 8),
+                    Text(
+                      'Beam',
+                      style: Theme.of(context).textTheme.labelMedium,
+                    ),
+                    for (final (choice, label, icon, ability) in const [
+                      (
+                        GoboChoice.open,
+                        'Open',
+                        Icons.circle_outlined,
+                        BuskAbility.gobo,
+                      ),
+                      (
+                        GoboChoice.pattern,
+                        'Gobo',
+                        Icons.blur_circular,
+                        BuskAbility.gobo,
+                      ),
+                      (
+                        GoboChoice.shake,
+                        'Shake',
+                        Icons.vibration,
+                        BuskAbility.goboShake,
+                      ),
+                    ])
+                      _Pad(
+                        key: Key('busk-gobo:${choice.name}'),
+                        label: label,
+                        icon: icon,
+                        width: 92,
+                        height: 48,
+                        lit:
+                            can.contains(ability) &&
+                            busk.goboOnSelection() == choice,
+                        onTap: busk.locked
+                            ? null
+                            : ifCan(ability, () => busk.setGobo(choice)),
+                      ),
+                    _Pad(
+                      key: const Key('busk-prism'),
+                      label: 'Prism',
+                      icon: Icons.change_history,
+                      width: 92,
+                      height: 48,
+                      lit: busk.prismOnSelection,
+                      onTap: busk.locked
+                          ? null
+                          : ifCan(BuskAbility.prism, busk.togglePrism),
+                    ),
+                    _Pad(
+                      key: const Key('busk-frost'),
+                      label: 'Frost',
+                      icon: Icons.blur_on,
+                      width: 92,
+                      height: 48,
+                      lit: busk.frostOnSelection,
+                      onTap: busk.locked
+                          ? null
+                          : ifCan(BuskAbility.frost, busk.toggleFrost),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -863,6 +940,7 @@ class _ChaseColors extends StatelessWidget {
   Widget build(BuildContext context) {
     return InkWell(
       key: const Key('busk-chase-colors'),
+      // Short label, so the beam pads fit on this row.
       borderRadius: BorderRadius.circular(8),
       onTap: busk.locked ? null : () => _pick(context),
       child: Padding(
@@ -870,7 +948,7 @@ class _ChaseColors extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text('Chase colours '),
+            Text('Chase ', style: Theme.of(context).textTheme.labelMedium),
             for (final c in busk.chaseColors)
               Container(
                 width: 18,
@@ -1446,7 +1524,7 @@ class _Pad extends StatelessWidget {
             : null,
       ),
       child: Opacity(
-        opacity: enabled ? 1 : 0.4,
+        opacity: enabled ? 1 : 0.5,
         child: icon != null && height < 60
             // Short pads put the icon beside the label.
             ? Row(
@@ -1499,6 +1577,8 @@ class _Pad extends StatelessWidget {
               ),
       ),
     );
+    // Disabled pads (nothing selected can use them) fade, colour and all.
+    if (!enabled) body = Opacity(opacity: 0.45, child: body);
     if (onHold != null || onDown != null) {
       // Raw pointer events: fire on touch, release on lift, several pads
       // at once.

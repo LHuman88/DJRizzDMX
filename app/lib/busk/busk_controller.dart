@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:dmx_engine/dmx_engine.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,6 +9,34 @@ import 'busk_groups.dart';
 
 /// What a busk effect pad moves.
 enum BuskEffectFamily { intensity, color, position }
+
+/// What busk controls need from a fixture. A control is greyed out when no
+/// fixture in the selection can do it (movement with only pars selected).
+enum BuskAbility {
+  intensity,
+  color,
+  movement,
+  gobo,
+  goboShake,
+  prism,
+  frost;
+
+  bool of(FixtureCaps c) => switch (this) {
+    intensity => c.hasDimmer || c.rgb,
+    color => c.rgb || c.colourWheel,
+    movement => c.panTilt,
+    gobo => c.hasGobos,
+    goboShake => c.goboChannel != null && c.goboShakes.isNotEmpty,
+    prism => c.prismChannel != null && c.prismOn != null,
+    frost => c.frostChannel != null && c.frostOn != null,
+  };
+
+  static BuskAbility forFamily(BuskEffectFamily f) => switch (f) {
+    BuskEffectFamily.intensity => intensity,
+    BuskEffectFamily.color => color,
+    BuskEffectFamily.position => movement,
+  };
+}
 
 /// The busk effect pads. Each maps onto one of the engine's built-in group
 /// effects ([EffectLibrary]); intensity and colour effects work on every
@@ -651,6 +680,126 @@ class BuskController extends ChangeNotifier {
     notifyListeners();
     return n;
   }
+
+  // ---- What the selection can do ----
+
+  int _capsRevision = -1;
+  final Map<String, FixtureCaps> _caps = {};
+
+  /// What fixture [id] can do, from its profile and mode.
+  FixtureCaps? capsOf(String id) {
+    if (_capsRevision != rig.revision) {
+      _capsRevision = rig.revision;
+      _caps.clear();
+    }
+    final hit = _caps[id];
+    if (hit != null) return hit;
+    final e = rig.entry(id);
+    if (e == null) return null;
+    return _caps[id] = FixtureCaps.of(rig.resolved(e));
+  }
+
+  /// What at least one fixture in the selection can do.
+  Set<BuskAbility> get selectionAbilities => {
+    for (final id in selectedFixtures)
+      if (capsOf(id) case final c?)
+        for (final a in BuskAbility.values)
+          if (a.of(c)) a,
+  };
+
+  List<(String, FixtureCaps)> _selectedWith(BuskAbility a) => [
+    for (final id in selectedFixtures)
+      if (capsOf(id) case final c? when a.of(c)) (id, c),
+  ];
+
+  // ---- Beam: gobo, prism, frost ----
+
+  int _goboStep = -1;
+
+  /// Gobo pads for the selection's fixtures with a gobo wheel: open, the
+  /// next pattern (each press steps on through the wheel), or a shake.
+  void setGobo(GoboChoice choice) {
+    if (locked) return;
+    if (choice != GoboChoice.open) _goboStep++;
+    final step = max(_goboStep, 0);
+    for (final (id, c) in _selectedWith(BuskAbility.gobo)) {
+      final v = switch (choice) {
+        GoboChoice.open => c.goboOpen,
+        GoboChoice.pattern => c.goboPatterns[step % c.goboPatterns.length],
+        GoboChoice.shake =>
+          c.goboShakes.isEmpty
+              ? c.goboPatterns[step % c.goboPatterns.length]
+              : c.goboShakes[step % c.goboShakes.length],
+      };
+      if (v == null) {
+        rig.releaseChannels(id, [c.goboChannel!]);
+      } else {
+        rig.setRaw(id, c.goboChannel!, v);
+      }
+    }
+    notifyListeners();
+  }
+
+  /// What the gobo wheels of the selection show, when they all agree.
+  GoboChoice? goboOnSelection() {
+    GoboChoice? out;
+    for (final (id, c) in _selectedWith(BuskAbility.gobo)) {
+      final v = rig.manual(id).raw[c.goboChannel!];
+      final now = v == null || v == c.goboOpen
+          ? GoboChoice.open
+          : c.goboShakes.contains(v)
+          ? GoboChoice.shake
+          : c.goboPatterns.contains(v)
+          ? GoboChoice.pattern
+          : null;
+      if (now == null || (out != null && out != now)) return null;
+      out = now;
+    }
+    return out;
+  }
+
+  bool _onSelection(
+    BuskAbility a,
+    String? Function(FixtureCaps) ch,
+    int? Function(FixtureCaps) on,
+  ) {
+    final fixtures = _selectedWith(a);
+    return fixtures.isNotEmpty &&
+        fixtures.every((f) => rig.manual(f.$1).raw[ch(f.$2)!] == on(f.$2));
+  }
+
+  void _toggle(
+    BuskAbility a,
+    String? Function(FixtureCaps) ch,
+    int? Function(FixtureCaps) on,
+  ) {
+    if (locked) return;
+    final put = !_onSelection(a, ch, on);
+    for (final (id, c) in _selectedWith(a)) {
+      if (put) {
+        rig.setRaw(id, ch(c)!, on(c)!);
+      } else {
+        rig.releaseChannels(id, [ch(c)!]);
+      }
+    }
+    notifyListeners();
+  }
+
+  /// True when every prism in the selection is in.
+  bool get prismOnSelection =>
+      _onSelection(BuskAbility.prism, (c) => c.prismChannel, (c) => c.prismOn);
+
+  /// Puts the selection's prisms in, or takes them out if all are in.
+  void togglePrism() =>
+      _toggle(BuskAbility.prism, (c) => c.prismChannel, (c) => c.prismOn);
+
+  /// True when every frost in the selection is in.
+  bool get frostOnSelection =>
+      _onSelection(BuskAbility.frost, (c) => c.frostChannel, (c) => c.frostOn);
+
+  /// Puts the selection's frost in, or takes it out if all are in.
+  void toggleFrost() =>
+      _toggle(BuskAbility.frost, (c) => c.frostChannel, (c) => c.frostOn);
 
   // ---- Special effects ----
 
