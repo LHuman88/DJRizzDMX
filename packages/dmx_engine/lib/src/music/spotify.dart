@@ -114,10 +114,20 @@ class SpotifyClient {
         'code_verifier': pkce.verifier,
       });
 
-  /// Signs in from a stored refresh token.
-  Future<SpotifyTokens> refresh([String? refreshToken]) => _token({
+  /// Signs in from a stored refresh token. Calls that overlap share one
+  /// request: Spotify replaces the refresh token on use, so a second
+  /// refresh with the same old token could be refused.
+  Future<SpotifyTokens> refresh([String? refreshToken]) {
+    if (refreshToken != null) return _refresh(refreshToken);
+    return _refreshing ??=
+        _refresh(tokens!.refreshToken).whenComplete(() => _refreshing = null);
+  }
+
+  Future<SpotifyTokens>? _refreshing;
+
+  Future<SpotifyTokens> _refresh(String refreshToken) => _token({
         'grant_type': 'refresh_token',
-        'refresh_token': refreshToken ?? tokens!.refreshToken,
+        'refresh_token': refreshToken,
         'client_id': clientId,
       });
 

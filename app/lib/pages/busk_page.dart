@@ -429,7 +429,7 @@ class _Content extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const _Header('LOOKS', hint: 'hold to rename'),
+          const _Header('LOOKS', hint: 'hold to rename or delete'),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -441,16 +441,7 @@ class _Content extends StatelessWidget {
                   width: 120,
                   height: 48,
                   onTap: () => busk.recallLook(s.id),
-                  onLongPress: busk.locked
-                      ? null
-                      : () async {
-                          final name = await _askName(
-                            context,
-                            title: 'Rename look',
-                            initial: s.name,
-                          );
-                          if (name != null) rig.renameScene(s.id, name);
-                        },
+                  onLongPress: busk.locked ? null : () => _lookMenu(context, s),
                 ),
               _Pad(
                 key: const Key('busk-save-look'),
@@ -688,6 +679,65 @@ class _Content extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  /// Hold on a look: rename or delete it (delete asks first).
+  Future<void> _lookMenu(BuildContext context, Scene look) async {
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      builder: (c) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(title: Text(look.name)),
+            ListTile(
+              key: const Key('look-menu:rename'),
+              leading: const Icon(Icons.edit_outlined),
+              title: const Text('Rename'),
+              onTap: () => Navigator.pop(c, 'rename'),
+            ),
+            ListTile(
+              key: const Key('look-menu:delete'),
+              leading: const Icon(Icons.delete_outline),
+              title: const Text('Delete'),
+              onTap: () => Navigator.pop(c, 'delete'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!context.mounted) return;
+    switch (choice) {
+      case 'rename':
+        final name = await _askName(
+          context,
+          title: 'Rename look',
+          initial: look.name,
+        );
+        if (name != null) rig.renameScene(look.id, name);
+      case 'delete':
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (d) => AlertDialog(
+            title: Text('Delete "${look.name}"?'),
+            content: const Text(
+              'The look is removed from this event. This can\'t be undone.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(d, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                key: const Key('look-delete-ok'),
+                onPressed: () => Navigator.pop(d, true),
+                child: const Text('Delete'),
+              ),
+            ],
+          ),
+        );
+        if (ok == true) rig.deleteScene(look.id);
+    }
   }
 
   Future<void> _specialMenu(BuildContext context, SpecialEffect fx) async {

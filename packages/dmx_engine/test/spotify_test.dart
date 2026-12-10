@@ -255,4 +255,38 @@ void main() {
     expect(np.duration, isNull);
     expect(NowPlaying.fromPlatform({'title': ''}), isNull);
   });
+
+  test('overlapping refreshes share one token request', () async {
+    var tokenCalls = 0;
+    final c = SpotifyClient(
+      clientId: 'id',
+      tokens: SpotifyTokens(
+        accessToken: '',
+        refreshToken: 'old',
+        expiresAt: DateTime(2000),
+      ),
+      transport: (method, url,
+          {headers = const {}, body, timeout = Duration.zero}) async {
+        if (url.host == 'accounts.spotify.com') {
+          tokenCalls++;
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          return HttpResult(
+              200,
+              jsonEncode({
+                'access_token': 'a$tokenCalls',
+                'refresh_token': 'new$tokenCalls',
+                'expires_in': 3600,
+              }));
+        }
+        return const HttpResult(204, '');
+      },
+    );
+    final both = await Future.wait([c.refresh(), c.refresh()]);
+    expect(tokenCalls, 1);
+    expect(both[0].refreshToken, 'new1');
+    expect(identical(both[0], both[1]), isTrue);
+    // Done: the next one asks again.
+    await c.refresh();
+    expect(tokenCalls, 2);
+  });
 }

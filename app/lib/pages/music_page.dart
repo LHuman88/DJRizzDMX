@@ -472,11 +472,27 @@ class _SpotifySettingsCardState extends State<SpotifySettingsCard> {
             ),
           ),
         ] else
-          OutlinedButton.icon(
-            key: const Key('spotify-disconnect'),
-            onPressed: m.disconnectSpotify,
-            icon: const Icon(Icons.link_off),
-            label: const Text('Disconnect Spotify'),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              // Signs in again with the saved Client ID, for when Spotify
+              // stops accepting the saved sign-in.
+              FilledButton.tonalIcon(
+                key: const Key('spotify-reconnect'),
+                onPressed: _connecting ? null : _connect,
+                icon: const Icon(Icons.refresh),
+                label: Text(
+                  _connecting ? 'Waiting for the browser…' : 'Reconnect',
+                ),
+              ),
+              OutlinedButton.icon(
+                key: const Key('spotify-disconnect'),
+                onPressed: m.disconnectSpotify,
+                icon: const Icon(Icons.link_off),
+                label: const Text('Disconnect Spotify'),
+              ),
+            ],
           ),
         if (m.songError != null)
           Padding(

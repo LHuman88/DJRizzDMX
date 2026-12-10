@@ -1,6 +1,10 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:djrizzdmx/home_page.dart';
 import 'package:djrizzdmx/music/song_prep.dart';
 import 'package:djrizzdmx/music/song_prep_card.dart';
+import 'package:djrizzdmx/settings/app_settings.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -11,6 +15,29 @@ import 'event_test.dart' show rigOf;
 import 'widget_test.dart' show pumpApp, refresh;
 
 void main() {
+  test(
+    'saves in a burst all land, newest last (the Spotify token is kept)',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('settings');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/settings.json');
+      final s = AppSettings(file: file);
+      // Startup: the audio source and a fresh Spotify token save at once.
+      await Future.wait([
+        s.update((x) => x.audioKind = 'loopback'),
+        s.update((x) => x.spotifyRefreshToken = 'rotated'),
+        s.update((x) => x.latencyMs = 80),
+      ]);
+      final j = jsonDecode(file.readAsStringSync()) as Map;
+      expect(j['spotifyRefreshToken'], 'rotated');
+      expect(j['audioKind'], 'loopback');
+      expect(j['latencyMs'], 80);
+      final again = AppSettings(file: file);
+      await again.load();
+      expect(again.spotifyRefreshToken, 'rotated');
+    },
+  );
+
   testWidgets('setup lives on the Settings page, not Patch or Busk', (
     tester,
   ) async {

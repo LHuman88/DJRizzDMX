@@ -107,16 +107,39 @@ class AppSettings extends ChangeNotifier {
     await save();
   }
 
-  Future<void> save() async {
+  /// Saves run one after another: two at once used to write the same
+  /// temporary file, and on Windows the second could fail (the file in
+  /// use) or land last with older contents. A dropped save could lose the
+  /// Spotify refresh token that Spotify had just replaced, leaving the app
+  /// signed in with a token Spotify no longer accepts.
+  Future<void> save() {
+    final next = _saving.then((_) => _write());
+    _saving = next;
+    return next;
+  }
+
+  Future<void> _saving = Future.value();
+
+  Future<void> _write() async {
     final f = file;
     if (f == null) return;
     try {
       await f.parent.create(recursive: true);
       final tmp = File('${f.path}.tmp');
+      // Serialised now, so the newest settings are what lands.
       await tmp.writeAsString(
         const JsonEncoder.withIndent('  ').convert(toJson()),
+        flush: true,
       );
-      await tmp.rename(f.path);
+      try {
+        await tmp.rename(f.path);
+      } on FileSystemException {
+        // Windows can refuse to replace a file another program (a virus
+        // scanner, a backup tool) has open; try once more after removing
+        // it.
+        if (await f.exists()) await f.delete();
+        await tmp.rename(f.path);
+      }
     } catch (_) {
       // Settings are a convenience; never crash the show over them.
     }
