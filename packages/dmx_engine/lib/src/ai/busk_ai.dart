@@ -265,9 +265,12 @@ class BuskDesignCache {
   /// the design depends on (the patch with its limits, placements, the
   /// venue and group membership; see `RigController.designSetup`), so any
   /// change there makes saved designs out of date.
+  ///
+  /// [setupHash], when given, is `stableHash(setup)` worked out once by
+  /// the caller, so a long list of songs doesn't hash the setup per song.
   static String keyFor(String trackKey, BuskBiases b, BuskRig rig,
-          {String setup = ''}) =>
-      '${staleKeyPrefix(trackKey, b, rig)}${stableHash(setup)}';
+          {String setup = '', String? setupHash}) =>
+      '${staleKeyPrefix(trackKey, b, rig)}${setupHash ?? stableHash(setup)}';
 
   /// The part of [keyFor] shared by every design for this song, biases and
   /// group ids, whatever the setup. A saved design with this prefix but

@@ -379,8 +379,21 @@ class AiBuskController extends ChangeNotifier {
     trackKey,
     biases,
     r ?? busRig!,
-    setup: rig.designSetup,
+    setupHash: _setupHash(),
   );
+
+  /// The setup hash, worked out once per change to the rig (the song prep
+  /// list asks for every song's key on each rebuild).
+  String _setupHash() {
+    if (_hashRevision != rig.revision) {
+      _hashRevision = rig.revision;
+      _hash = BuskDesignCache.stableHash(rig.designSetup);
+    }
+    return _hash;
+  }
+
+  int _hashRevision = -1;
+  String _hash = '';
 
   /// A design saved for this song, biases and groups before the patch,
   /// venue, limits or groups changed. It still plays (it beats the

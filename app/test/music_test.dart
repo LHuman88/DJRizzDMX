@@ -571,46 +571,49 @@ void main() {
   });
 
   for (final size in const [Size(1400, 1000), Size(820, 1180)]) {
-    testWidgets('busk page shows beat, song and AI Busk at ${size.width}', (
-      tester,
-    ) async {
-      await pumpApp(tester, size: size);
-      await tester.tap(find.byKey(const Key('nav:Busk')));
-      await tester.pump();
-      // Wide: the music cards scroll in their own column beside the
-      // masters. Narrow: they follow the masters further down the page.
-      final scroll = find
-          .descendant(
-            of: find.byKey(
-              Key(size.width < 1000 ? 'busk-scroll' : 'music-panel'),
-            ),
-            matching: find.byType(Scrollable),
-          )
-          .first;
-      Future<void> reveal(Finder f) =>
-          tester.scrollUntilVisible(f, 200, scrollable: scroll);
-      await reveal(find.byKey(const Key('busk-start')));
-      expect(find.text('AI Busk'), findsOneWidget);
-      await reveal(find.text('Beat'));
-      expect(find.text('Not listening'), findsOneWidget);
-      await reveal(find.text('Now playing'));
-      await reveal(find.byKey(const Key('fold:biases')));
-      await tester.scrollUntilVisible(
-        find.byKey(const Key('busk-start')),
-        -200,
-        scrollable: scroll,
-      );
-      await tester.ensureVisible(find.byKey(const Key('busk-start')));
-      await tester.pump(const Duration(milliseconds: 300));
-      await tester.tap(find.byKey(const Key('busk-start')));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(find.text('Stop'), findsOneWidget);
-      expect(find.text('Built-in looks'), findsOneWidget);
-      await tester.tap(find.byKey(const Key('busk-start')));
-      await tester.pump();
-      expect(find.text('Start'), findsOneWidget);
-    });
+    testWidgets(
+      'busk page shows beat input, song and AI Busk at ${size.width}',
+      (tester) async {
+        await pumpApp(tester, size: size);
+        await tester.tap(find.byKey(const Key('nav:Busk')));
+        await tester.pump();
+        // Wide: the music cards scroll in their own column beside the
+        // masters. Narrow: they follow the masters further down the page.
+        final scroll = find
+            .descendant(
+              of: find.byKey(
+                Key(size.width < 1000 ? 'busk-scroll' : 'music-panel'),
+              ),
+              matching: find.byType(Scrollable),
+            )
+            .first;
+        Future<void> reveal(Finder f) =>
+            tester.scrollUntilVisible(f, 200, scrollable: scroll);
+        // The beat input is in the top bar.
+        expect(find.byKey(const Key('audio-source')), findsOneWidget);
+        expect(find.text('Not listening'), findsOneWidget);
+        await reveal(find.byKey(const Key('busk-start')));
+        expect(find.text('AI Busk'), findsOneWidget);
+        await reveal(find.text('Now playing'));
+        await reveal(find.byKey(const Key('fold:song-prep')));
+        await reveal(find.byKey(const Key('fold:biases')));
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('busk-start')),
+          -200,
+          scrollable: scroll,
+        );
+        await tester.ensureVisible(find.byKey(const Key('busk-start')));
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.tap(find.byKey(const Key('busk-start')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.text('Stop'), findsOneWidget);
+        expect(find.text('Built-in looks'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('busk-start')));
+        await tester.pump();
+        expect(find.text('Start'), findsOneWidget);
+      },
+    );
   }
 
   testWidgets('live beats drive the busk tempo bar', (tester) async {

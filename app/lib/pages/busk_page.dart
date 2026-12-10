@@ -17,9 +17,10 @@ import 'music_page.dart';
 /// masters on the right, safety and flash buttons along the bottom.
 ///
 /// With the music side ([music], [ai], [settings]) it is also the music
-/// page: AI Busk, beat, now playing, song prep and biases sit under the
-/// masters on a wide screen, and after them on a narrow one.
-class BuskPage extends StatelessWidget {
+/// page: the beat input sits in the top bar, and AI Busk, now playing,
+/// song prep and biases sit under the masters on a wide screen, and after
+/// them on a narrow one.
+class BuskPage extends StatefulWidget {
   const BuskPage({
     super.key,
     required this.rig,
@@ -28,7 +29,6 @@ class BuskPage extends StatelessWidget {
     this.ai,
     this.settings,
     this.prep,
-    this.songsFolder,
   });
 
   final RigController rig;
@@ -37,34 +37,62 @@ class BuskPage extends StatelessWidget {
   final AiBuskController? ai;
   final AppSettings? settings;
   final SongPrep? prep;
-  final String? songsFolder;
 
-  MusicPanel? get _panel => music == null || ai == null || settings == null
-      ? null
-      : MusicPanel(
-          music: music!,
-          busk: ai!,
-          settings: settings!,
-          prep: prep,
-          songsFolder: songsFolder,
-        );
+  @override
+  State<BuskPage> createState() => _BuskPageState();
+}
+
+class _BuskPageState extends State<BuskPage> {
+  RigController get rig => widget.rig;
+  BuskController get busk => widget.busk;
+
+  /// The music cards, made once and kept: the page rebuilds with every
+  /// engine frame, and handing Flutter the same card widgets lets it skip
+  /// them. Each card listens to what it shows and rebuilds on its own.
+  List<Widget>? _cards;
+
+  List<Widget>? _musicCards() {
+    final w = widget;
+    if (w.music == null || w.ai == null || w.settings == null) return null;
+    return _cards ??= MusicPanel(
+      music: w.music!,
+      busk: w.ai!,
+      settings: w.settings!,
+      prep: w.prep,
+    ).cards();
+  }
+
+  @override
+  void didUpdateWidget(BuskPage old) {
+    super.didUpdateWidget(old);
+    if (old.music != widget.music ||
+        old.ai != widget.ai ||
+        old.settings != widget.settings ||
+        old.prep != widget.prep) {
+      _cards = null;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([busk, ?music, ?ai, ?settings]),
+      listenable: busk,
       builder: (context, _) {
         busk.syncGroups();
-        final panel = _panel;
+        final panel = _musicCards();
         return LayoutBuilder(
           builder: (context, box) {
             final wide = box.maxWidth >= 1000;
             final groups = _GroupColumn(busk: busk, wide: wide);
-            final content = _Content(rig: rig, busk: busk, settings: settings);
+            final content = _Content(
+              rig: rig,
+              busk: busk,
+              settings: widget.settings,
+            );
             final masters = _Masters(rig: rig, busk: busk);
             return Column(
               children: [
-                _TempoBar(busk: busk),
+                _TempoBar(busk: busk, music: widget.music),
                 const Divider(height: 1),
                 Expanded(
                   child: wide
@@ -92,7 +120,7 @@ class BuskPage extends StatelessWidget {
                                           child: ListView(
                                             key: const Key('music-panel'),
                                             padding: const EdgeInsets.all(8),
-                                            children: panel.cards(),
+                                            children: panel,
                                           ),
                                         ),
                                       ],
@@ -113,7 +141,7 @@ class BuskPage extends StatelessWidget {
                                 child: Column(
                                   crossAxisAlignment:
                                       CrossAxisAlignment.stretch,
-                                  children: panel.cards(),
+                                  children: panel,
                                 ),
                               ),
                           ],
@@ -133,8 +161,11 @@ class BuskPage extends StatelessWidget {
 // ---- Tempo bar ----
 
 class _TempoBar extends StatelessWidget {
-  const _TempoBar({required this.busk});
+  const _TempoBar({required this.busk, this.music});
   final BuskController busk;
+
+  /// The beat input (source and lock), when the music side is there.
+  final MusicController? music;
 
   @override
   Widget build(BuildContext context) {
@@ -172,6 +203,7 @@ class _TempoBar extends StatelessWidget {
             ),
           ),
           _BeatDots(busk: busk),
+          if (music != null) BeatInputBar(music: music!),
           _Pad(
             key: const Key('busk-tap'),
             label: 'TAP',
