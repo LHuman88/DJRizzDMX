@@ -595,8 +595,6 @@ void main() {
         await reveal(find.byKey(const Key('busk-start')));
         expect(find.text('AI Busk'), findsOneWidget);
         await reveal(find.text('Now playing'));
-        await reveal(find.byKey(const Key('fold:song-prep')));
-        await reveal(find.byKey(const Key('fold:biases')));
         await tester.scrollUntilVisible(
           find.byKey(const Key('busk-start')),
           -200,

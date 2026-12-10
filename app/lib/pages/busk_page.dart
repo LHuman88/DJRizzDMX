@@ -83,11 +83,12 @@ class _BuskPageState extends State<BuskPage> {
         return LayoutBuilder(
           builder: (context, box) {
             final wide = box.maxWidth >= 1000;
-            final groups = _GroupColumn(busk: busk, wide: wide);
+            final groups = _GroupColumn(busk: busk, wide: wide, ai: widget.ai);
             final content = _Content(
               rig: rig,
               busk: busk,
               settings: widget.settings,
+              ai: widget.ai,
             );
             final masters = _Masters(rig: rig, busk: busk);
             return Column(
@@ -99,7 +100,7 @@ class _BuskPageState extends State<BuskPage> {
                       ? Row(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            SizedBox(width: 170, child: groups),
+                            SizedBox(width: 190, child: groups),
                             const VerticalDivider(width: 1),
                             Expanded(child: content),
                             const VerticalDivider(width: 1),
@@ -173,7 +174,7 @@ class _TempoBar extends StatelessWidget {
     return Container(
       width: double.infinity,
       color: theme.colorScheme.surfaceContainerLow,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       child: Wrap(
         spacing: 10,
         runSpacing: 8,
@@ -187,7 +188,7 @@ class _TempoBar extends StatelessWidget {
                 Text(
                   busk.bpm.toStringAsFixed(1),
                   key: const Key('busk-bpm'),
-                  style: theme.textTheme.headlineMedium?.copyWith(
+                  style: theme.textTheme.headlineSmall?.copyWith(
                     fontWeight: FontWeight.bold,
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
@@ -208,7 +209,7 @@ class _TempoBar extends StatelessWidget {
             key: const Key('busk-tap'),
             label: 'TAP',
             width: 120,
-            height: 64,
+            height: 52,
             color: const Color(0xFF3A2A66),
             onDown: busk.tap,
           ),
@@ -216,28 +217,28 @@ class _TempoBar extends StatelessWidget {
             key: const Key('busk-sync'),
             label: 'THIS IS\nTHE 1',
             width: 100,
-            height: 64,
+            height: 52,
             onDown: busk.resync,
           ),
           _Pad(
             key: const Key('busk-half'),
             label: '÷2',
             width: 64,
-            height: 64,
+            height: 52,
             onTap: () => busk.setBpm(busk.bpm / 2),
           ),
           _Pad(
             key: const Key('busk-double'),
             label: '×2',
             width: 64,
-            height: 64,
+            height: 52,
             onTap: () => busk.setBpm(busk.bpm * 2),
           ),
           const SizedBox(width: 8),
           SegmentedButton<Quantize>(
             key: const Key('busk-quantize'),
             showSelectedIcon: false,
-            style: SegmentedButton.styleFrom(minimumSize: const Size(0, 56)),
+            style: SegmentedButton.styleFrom(minimumSize: const Size(0, 48)),
             segments: [
               for (final q in Quantize.values)
                 ButtonSegment(
@@ -254,7 +255,7 @@ class _TempoBar extends StatelessWidget {
             label: busk.locked ? 'LOCKED' : 'Lock',
             icon: busk.locked ? Icons.lock : Icons.lock_open,
             width: 120,
-            height: 64,
+            height: 52,
             lit: busk.locked,
             litColor: Colors.orange,
             onTap: () => busk.setLocked(!busk.locked),
@@ -331,9 +332,12 @@ class _BeatDotsState extends State<_BeatDots>
 // ---- Groups ----
 
 class _GroupColumn extends StatelessWidget {
-  const _GroupColumn({required this.busk, required this.wide});
+  const _GroupColumn({required this.busk, required this.wide, this.ai});
   final BuskController busk;
   final bool wide;
+
+  /// AI Busk, for its AI DRIVES toggles under the groups.
+  final AiBuskController? ai;
 
   @override
   Widget build(BuildContext context) {
@@ -344,7 +348,7 @@ class _GroupColumn extends StatelessWidget {
           label: g.name,
           sub: '${g.fixtureIds.length}',
           width: wide ? double.infinity : 150,
-          height: 72,
+          height: 52,
           lit: busk.selected.contains(g.id),
           onTap: () => busk.selectGroup(g.id),
           onLongPress: () => busk.selectGroup(g.id, add: true),
@@ -359,6 +363,11 @@ class _GroupColumn extends StatelessWidget {
           children: [
             header,
             Wrap(spacing: 8, runSpacing: 8, children: pads),
+            if (ai != null) ...[
+              const SizedBox(height: 10),
+              const _Header('AI DRIVES', hint: 'untick to run by hand'),
+              SizedBox(width: 320, child: AiDrivesList(busk: ai!)),
+            ],
           ],
         ),
       );
@@ -368,7 +377,12 @@ class _GroupColumn extends StatelessWidget {
       children: [
         header,
         for (final p in pads)
-          Padding(padding: const EdgeInsets.only(bottom: 8), child: p),
+          Padding(padding: const EdgeInsets.only(bottom: 6), child: p),
+        if (ai != null) ...[
+          const SizedBox(height: 6),
+          const _Header('AI DRIVES'),
+          AiDrivesList(busk: ai!),
+        ],
       ],
     );
   }
@@ -377,9 +391,17 @@ class _GroupColumn extends StatelessWidget {
 // ---- Content ----
 
 class _Content extends StatelessWidget {
-  const _Content({required this.rig, required this.busk, this.settings});
+  const _Content({
+    required this.rig,
+    required this.busk,
+    this.settings,
+    this.ai,
+  });
   final RigController rig;
   final BuskController busk;
+
+  /// AI Busk, for its biases at the bottom of the centre zone.
+  final AiBuskController? ai;
 
   /// For the AI special effect generator's Claude key.
   final AppSettings? settings;
@@ -401,7 +423,8 @@ class _Content extends StatelessWidget {
   Widget build(BuildContext context) {
     final scenes = rig.scenes;
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(12),
+      key: const Key('busk-content'),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
       primary: false,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -415,8 +438,8 @@ class _Content extends StatelessWidget {
                 _Pad(
                   key: Key('busk-look:${s.id}'),
                   label: s.name,
-                  width: 150,
-                  height: 72,
+                  width: 120,
+                  height: 48,
                   onTap: () => busk.recallLook(s.id),
                   onLongPress: busk.locked
                       ? null
@@ -433,8 +456,8 @@ class _Content extends StatelessWidget {
                 key: const Key('busk-save-look'),
                 label: 'Save look',
                 icon: Icons.add,
-                width: 150,
-                height: 72,
+                width: 120,
+                height: 48,
                 outlined: true,
                 onTap: busk.locked
                     ? null
@@ -442,7 +465,7 @@ class _Content extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 8),
           const _Header('COLOUR'),
           Wrap(
             spacing: 8,
@@ -452,18 +475,18 @@ class _Content extends StatelessWidget {
                 _Pad(
                   key: Key('busk-color:${c.name}'),
                   label: c.name,
-                  width: 96,
-                  height: 72,
+                  width: 84,
+                  height: 44,
                   color: _toColor(c.rgb),
                   darkText: c.rgb.g > 0.6 || (c.rgb.r > 0.9 && c.rgb.b > 0.6),
                   onTap: () => busk.setColor(c.rgb),
                 ),
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 8),
           Wrap(
-            spacing: 32,
-            runSpacing: 16,
+            spacing: 24,
+            runSpacing: 10,
             children: [
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -482,8 +505,8 @@ class _Content extends StatelessWidget {
                         _Pad(
                           key: Key('busk-int:$label'),
                           label: label,
-                          width: 80,
-                          height: 64,
+                          width: 60,
+                          height: 48,
                           onTap: () => busk.setIntensity(v),
                         ),
                     ],
@@ -505,8 +528,8 @@ class _Content extends StatelessWidget {
                         _Pad(
                           key: Key('busk-pos:$id'),
                           label: label,
-                          width: 96,
-                          height: 64,
+                          width: 80,
+                          height: 48,
                           onTap: () => busk.setPosition(id),
                         ),
                       // The venue's own points (Venue page): aim the
@@ -516,8 +539,8 @@ class _Content extends StatelessWidget {
                           key: Key('busk-room:${p.id}'),
                           label: p.name,
                           icon: Icons.place_outlined,
-                          width: 110,
-                          height: 64,
+                          width: 124,
+                          height: 48,
                           color: const Color(0xFF16303A),
                           onTap: () {
                             if (busk.aimAt(p.point) == 0) {
@@ -538,7 +561,7 @@ class _Content extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 8),
           Wrap(
             spacing: 8,
             runSpacing: 4,
@@ -566,7 +589,7 @@ class _Content extends StatelessWidget {
           ),
           for (final family in BuskEffectFamily.values)
             Padding(
-              padding: const EdgeInsets.only(top: 8),
+              padding: const EdgeInsets.only(top: 6),
               // Label, pads, then the family's own options, on one row
               // when there is room.
               child: Wrap(
@@ -588,8 +611,8 @@ class _Content extends StatelessWidget {
                         key: Key('busk-fx:${k.name}'),
                         label: k.label,
                         icon: _fxIcons[k],
-                        width: 130,
-                        height: 72,
+                        width: 120,
+                        height: 48,
                         lit: busk.activeOnSelection(k) != null,
                         dim: busk.isRunning(k),
                         onTap: () => busk.toggleEffect(k),
@@ -617,7 +640,7 @@ class _Content extends StatelessWidget {
                 ],
               ),
             ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 8),
           const _Header('SPECIAL FX', hint: 'made with AI · hold for options'),
           Wrap(
             spacing: 8,
@@ -628,8 +651,8 @@ class _Content extends StatelessWidget {
                   key: Key('busk-sfx:${fx.id}'),
                   label: fx.name,
                   icon: Icons.auto_awesome_motion,
-                  width: 150,
-                  height: 72,
+                  width: 120,
+                  height: 48,
                   lit: busk.specialOnSelection(fx.id),
                   dim: busk.specialRunning(fx.id),
                   onTap: () => busk.toggleSpecial(fx),
@@ -641,8 +664,8 @@ class _Content extends StatelessWidget {
                 key: const Key('busk-sfx-new'),
                 label: 'New AI effect',
                 icon: Icons.auto_awesome,
-                width: 150,
-                height: 72,
+                width: 120,
+                height: 48,
                 outlined: true,
                 onTap: busk.locked || settings == null
                     ? null
@@ -654,6 +677,14 @@ class _Content extends StatelessWidget {
               ),
             ],
           ),
+          if (ai != null) ...[
+            const SizedBox(height: 8),
+            const _Header(
+              'AI BUSK BIASES',
+              hint: 'used for the next design; Redesign applies them now',
+            ),
+            BiasStrip(busk: ai!),
+          ],
         ],
       ),
     );
@@ -1168,7 +1199,7 @@ class _BottomBar extends StatelessWidget {
             key: const Key('busk-blackout'),
             label: rig.blackout ? 'BLACKOUT\nON' : 'BLACKOUT',
             width: 140,
-            height: 76,
+            height: 60,
             lit: rig.blackout,
             litColor: Colors.red,
             color: const Color(0xFF4A1212),
@@ -1179,7 +1210,7 @@ class _BottomBar extends StatelessWidget {
             label: 'PUNT LOOK',
             sub: 'safe warm wash',
             width: 140,
-            height: 76,
+            height: 60,
             color: const Color(0xFF3B3320),
             onTap: busk.punt,
           ),
@@ -1188,7 +1219,7 @@ class _BottomBar extends StatelessWidget {
             label: 'RELEASE',
             sub: 'FX, flash, masters',
             width: 140,
-            height: 76,
+            height: 60,
             onTap: busk.locked ? null : busk.releaseAll,
           ),
           const SizedBox(width: 24),
@@ -1197,7 +1228,7 @@ class _BottomBar extends StatelessWidget {
             label: 'STROBE',
             sub: 'hold · ${busk.strobeHz.toStringAsFixed(0)} Hz',
             width: 150,
-            height: 76,
+            height: 60,
             lit: busk.strobing,
             litColor: Colors.white,
             color: const Color(0xFF2A2A3A),
@@ -1208,7 +1239,7 @@ class _BottomBar extends StatelessWidget {
             label: 'Latch',
             icon: Icons.push_pin_outlined,
             width: 90,
-            height: 76,
+            height: 60,
             lit: busk.strobeLatched,
             onTap: () => busk.setStrobeLatched(!busk.strobeLatched),
           ),
@@ -1217,7 +1248,7 @@ class _BottomBar extends StatelessWidget {
               key: Key('busk-strobe-rate:${hz.toStringAsFixed(0)}'),
               label: '${hz.toStringAsFixed(0)} Hz',
               width: 70,
-              height: 76,
+              height: 60,
               lit: busk.strobeHz == hz,
               onTap: () => busk.setStrobeRate(hz),
             ),
@@ -1225,7 +1256,7 @@ class _BottomBar extends StatelessWidget {
             key: const Key('busk-strobe-unlock'),
             label: busk.strobeUnlocked ? 'Fast strobe\nON' : 'Unlock\n> 3 Hz',
             width: 100,
-            height: 76,
+            height: 60,
             lit: busk.strobeUnlocked,
             litColor: Colors.orange,
             outlined: !busk.strobeUnlocked,
@@ -1239,7 +1270,7 @@ class _BottomBar extends StatelessWidget {
             label: 'FLASH',
             sub: 'selected · hold',
             width: 170,
-            height: 76,
+            height: 60,
             lit: busk.selected.any(busk.isFlashing),
             litColor: Colors.white,
             color: const Color(0xFF3A3A3A),
@@ -1266,11 +1297,11 @@ class _Header extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.only(bottom: 4),
       child: Text.rich(
         TextSpan(
           text: text,
-          style: t.labelLarge?.copyWith(
+          style: t.labelMedium?.copyWith(
             letterSpacing: 1.5,
             fontWeight: FontWeight.bold,
             color: Colors.white70,
@@ -1366,34 +1397,56 @@ class _Pad extends StatelessWidget {
       ),
       child: Opacity(
         opacity: enabled ? 1 : 0.4,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            if (icon != null) Icon(icon, size: 22, color: textColor),
-            Text(
-              label,
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: textColor,
-                fontWeight: FontWeight.w600,
-                fontSize: 15,
-                height: 1.1,
+        child: icon != null && height < 60
+            // Short pads put the icon beside the label.
+            ? Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(icon, size: 18, color: textColor),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: textColor,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 14,
+                        height: 1.1,
+                      ),
+                    ),
+                  ),
+                ],
+              )
+            : Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (icon != null) Icon(icon, size: 22, color: textColor),
+                  Text(
+                    label,
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: textColor,
+                      fontWeight: FontWeight.w600,
+                      fontSize: height < 60 ? 14 : 15,
+                      height: 1.1,
+                    ),
+                  ),
+                  if (sub != null)
+                    Text(
+                      sub!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: textColor.withValues(alpha: 0.6),
+                        fontSize: 11,
+                      ),
+                    ),
+                ],
               ),
-            ),
-            if (sub != null)
-              Text(
-                sub!,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: textColor.withValues(alpha: 0.6),
-                  fontSize: 11,
-                ),
-              ),
-          ],
-        ),
       ),
     );
     if (onHold != null || onDown != null) {

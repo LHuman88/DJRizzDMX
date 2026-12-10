@@ -56,6 +56,8 @@ class _SongPrepCardState extends State<SongPrepCard> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            Text('Song prep', style: theme.textTheme.titleLarge),
+            const SizedBox(height: 4),
             Text(
               'Prep looks up every song\'s lyrics timing and has Claude '
               'design it now. Songs not learned are still designed live '

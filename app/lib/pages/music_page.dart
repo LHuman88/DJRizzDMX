@@ -9,7 +9,6 @@ import '../music/audio_input.dart';
 import '../music/music_controller.dart';
 import '../music/song_library.dart';
 import '../music/song_prep.dart';
-import '../music/song_prep_card.dart';
 import '../settings/app_settings.dart';
 
 /// AI Busk, now playing, song prep and biases, as one column of cards for
@@ -47,44 +46,11 @@ class MusicPanel extends StatelessWidget {
       listenable: Listenable.merge([music.status, settings]),
       builder: (context, _) => _SongCard(music: music, settings: settings),
     ),
-    if (prep != null)
-      _Fold(
-        key: const Key('fold:song-prep'),
-        title: 'Song prep',
-        child: SongPrepCard(prep: prep!, settings: settings),
-      ),
-    _Fold(
-      key: const Key('fold:biases'),
-      title: 'Biases',
-      child: ListenableBuilder(
-        listenable: busk,
-        builder: (context, _) => _BiasCard(busk: busk),
-      ),
-    ),
   ];
 
   @override
   Widget build(BuildContext context) =>
       Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: cards());
-}
-
-/// A card that folds away, closed to start with.
-class _Fold extends StatelessWidget {
-  const _Fold({super.key, required this.title, required this.child});
-  final String title;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => Card(
-    margin: const EdgeInsets.only(bottom: 8),
-    clipBehavior: Clip.antiAlias,
-    child: ExpansionTile(
-      title: Text(title, style: Theme.of(context).textTheme.titleMedium),
-      dense: true,
-      childrenPadding: EdgeInsets.zero,
-      children: [child],
-    ),
-  );
 }
 
 class _Section extends StatelessWidget {
@@ -664,30 +630,13 @@ class _BuskCard extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 8),
-        Text('AI drives', style: theme.textTheme.labelLarge),
-        Wrap(
-          spacing: 6,
-          runSpacing: 4,
-          children: [
-            for (final g in busk.designRig.groups)
-              FilterChip(
-                key: Key('ai-group:${g.id}'),
-                label: Text(g.label),
-                selected: !busk.excluded.contains(g.id),
-                onSelected: (on) => busk.setExcluded(g.id, !on),
-              ),
-          ],
-        ),
-        Text(
-          busk.excluded.isEmpty
-              ? 'Untick a group to run it by hand (looks, effects, special '
-                    'effects) while AI Busk keeps the rest.'
-              : 'By hand: ${busk.excluded.length} '
-                    'group${busk.excluded.length == 1 ? '' : 's'}. Their '
-                    'fixtures follow the busk pads and Control page.',
-          style: theme.textTheme.bodySmall,
-        ),
+        if (busk.excluded.isNotEmpty)
+          Text(
+            'By hand: ${busk.excluded.length} '
+            'group${busk.excluded.length == 1 ? '' : 's'} (AI DRIVES, in '
+            'the groups column).',
+            style: theme.textTheme.bodySmall,
+          ),
         Row(
           children: [
             const SizedBox(width: 110, child: Text('AI master')),
@@ -737,15 +686,59 @@ String _basisLine(String basis) => switch (basis) {
     }).join(' + ')}',
 };
 
-class _BiasCard extends StatefulWidget {
-  const _BiasCard({required this.busk});
+/// Which groups AI Busk drives, for the busk screen's groups column: one
+/// small toggle per group. Off hands the group back to the operator live.
+class AiDrivesList extends StatelessWidget {
+  const AiDrivesList({super.key, required this.busk});
   final AiBuskController busk;
 
   @override
-  State<_BiasCard> createState() => _BiasCardState();
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: busk,
+    builder: (context, _) {
+      final theme = Theme.of(context);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final g in busk.designRig.groups)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: FilterChip(
+                key: Key('ai-group:${g.id}'),
+                visualDensity: VisualDensity.compact,
+                label: SizedBox(
+                  width: double.infinity,
+                  child: Text(
+                    g.label,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelMedium,
+                  ),
+                ),
+                tooltip: busk.excluded.contains(g.id)
+                    ? 'By hand: tap to give it back to AI Busk'
+                    : 'AI driven: tap to run it by hand',
+                selected: !busk.excluded.contains(g.id),
+                onSelected: (on) => busk.setExcluded(g.id, !on),
+              ),
+            ),
+        ],
+      );
+    },
+  );
 }
 
-class _BiasCardState extends State<_BiasCard> {
+/// AI Busk's biases, compact, for the busk screen's centre zone: six
+/// sliders in a grid, then palette, style, event and the note on one row.
+class BiasStrip extends StatefulWidget {
+  const BiasStrip({super.key, required this.busk});
+  final AiBuskController busk;
+
+  @override
+  State<BiasStrip> createState() => _BiasStripState();
+}
+
+class _BiasStripState extends State<BiasStrip> {
   late final _note = TextEditingController(text: widget.busk.biases.note);
   late final _brand = TextEditingController(
     text: ((widget.busk.biases.toJson()['brandColours'] as List?) ?? const [])
@@ -766,138 +759,173 @@ class _BiasCardState extends State<_BiasCard> {
     double v,
     BuskBiases Function(double) set,
   ) {
-    return Row(
-      children: [
-        SizedBox(width: 120, child: Text(label)),
-        SizedBox(
-          width: 64,
-          child: Text(lo, style: const TextStyle(fontSize: 12)),
-        ),
-        Expanded(
-          child: Slider(
-            value: v,
-            divisions: 10,
-            onChanged: (x) => widget.busk.setBiases(set(x)),
+    final small = Theme.of(context).textTheme.labelSmall
+        ?.copyWith(color: Colors.white54);
+    return SizedBox(
+      key: Key('bias:$label'),
+      height: 36,
+      child: Row(
+        children: [
+          SizedBox(
+            width: 80,
+            child: Text(label, style: Theme.of(context).textTheme.labelLarge),
           ),
-        ),
-        SizedBox(
-          width: 64,
-          child: Text(hi, style: const TextStyle(fontSize: 12)),
-        ),
-      ],
+          SizedBox(width: 44, child: Text(lo, style: small)),
+          Expanded(
+            child: SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+              ),
+              child: Slider(
+                value: v,
+                divisions: 10,
+                onChanged: (x) => widget.busk.setBiases(set(x)),
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 48,
+            child: Text(hi, style: small, textAlign: TextAlign.end),
+          ),
+        ],
+      ),
     );
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.busk,
+    builder: (context, _) => _build(context),
+  );
+
+  Widget _build(BuildContext context) {
     final b = widget.busk.biases;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _slider(
-            'Energy',
-            'Chill',
-            'Intense',
-            b.energy,
-            (v) => b.copyWith(energy: v),
-          ),
-          _slider(
-            'Movement',
-            'Still',
-            'Busy',
-            b.movement,
-            (v) => b.copyWith(movement: v),
-          ),
-          _slider(
-            'Colours',
-            'One',
-            'Rainbow',
-            b.colourVariety,
-            (v) => b.copyWith(colourVariety: v),
-          ),
-          _slider(
-            'Strobe',
-            'None',
-            'Lots',
-            b.strobe,
-            (v) => b.copyWith(strobe: v),
-          ),
-          _slider(
-            'Change rate',
-            'Slow',
-            'Often',
-            b.changeRate,
-            (v) => b.copyWith(changeRate: v),
-          ),
-          _slider(
-            'Beams',
-            'Texture',
-            'Beams',
-            b.beams,
-            (v) => b.copyWith(beams: v),
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 16,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              _Pick<PaletteLean>(
-                label: 'Palette',
-                value: b.palette,
-                values: PaletteLean.values,
-                onChanged: (v) => widget.busk.setBiases(b.copyWith(palette: v)),
-              ),
-              _Pick<BuskStyle>(
-                label: 'Style',
-                value: b.style,
-                values: BuskStyle.values,
-                onChanged: (v) => widget.busk.setBiases(b.copyWith(style: v)),
-              ),
-              _Pick<EventKind>(
-                label: 'Event',
-                value: b.event,
-                values: EventKind.values,
-                onChanged: (v) => widget.busk.setBiases(b.copyWith(event: v)),
-              ),
-            ],
-          ),
-          if (b.palette == PaletteLean.brand)
-            TextField(
-              controller: _brand,
-              decoration: const InputDecoration(
-                labelText: 'Brand colours',
-                helperText: 'Hex colours, e.g. #ffd700 #f4c2c2',
-              ),
-              onSubmitted: (text) => widget.busk.setBiases(
-                b.copyWith(
-                  brandColours: [
-                    for (final m in RegExp(
-                      r'#?([0-9a-fA-F]{6})',
-                    ).allMatches(text))
-                      Rgb.hex(m[1]!),
-                  ],
+    final sliders = [
+      _slider(
+        'Energy',
+        'Chill',
+        'Intense',
+        b.energy,
+        (v) => b.copyWith(energy: v),
+      ),
+      _slider(
+        'Movement',
+        'Still',
+        'Busy',
+        b.movement,
+        (v) => b.copyWith(movement: v),
+      ),
+      _slider(
+        'Colours',
+        'One',
+        'Rainbow',
+        b.colourVariety,
+        (v) => b.copyWith(colourVariety: v),
+      ),
+      _slider('Strobe', 'None', 'Lots', b.strobe, (v) => b.copyWith(strobe: v)),
+      _slider(
+        'Change',
+        'Slow',
+        'Often',
+        b.changeRate,
+        (v) => b.copyWith(changeRate: v),
+      ),
+      _slider(
+        'Beams',
+        'Texture',
+        'Beams',
+        b.beams,
+        (v) => b.copyWith(beams: v),
+      ),
+    ];
+    return Column(
+      key: const Key('bias-strip'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        LayoutBuilder(
+          builder: (context, box) {
+            // Three columns of two on a wide centre zone, two of three
+            // otherwise.
+            final cols = box.maxWidth >= 900 ? 3 : 2;
+            final rows = (sliders.length / cols).ceil();
+            return Row(
+              children: [
+                for (var c = 0; c < cols; c++) ...[
+                  if (c > 0) const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      children: [
+                        for (var r = 0; r < rows; r++)
+                          if (c * rows + r < sliders.length)
+                            sliders[c * rows + r],
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            );
+          },
+        ),
+        Wrap(
+          spacing: 12,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            _Pick<PaletteLean>(
+              label: 'Palette',
+              value: b.palette,
+              values: PaletteLean.values,
+              onChanged: (v) => widget.busk.setBiases(b.copyWith(palette: v)),
+            ),
+            _Pick<BuskStyle>(
+              label: 'Style',
+              value: b.style,
+              values: BuskStyle.values,
+              onChanged: (v) => widget.busk.setBiases(b.copyWith(style: v)),
+            ),
+            _Pick<EventKind>(
+              label: 'Event',
+              value: b.event,
+              values: EventKind.values,
+              onChanged: (v) => widget.busk.setBiases(b.copyWith(event: v)),
+            ),
+            if (b.palette == PaletteLean.brand)
+              SizedBox(
+                width: 170,
+                child: TextField(
+                  controller: _brand,
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    hintText: 'Brand #ffd700 #f4c2c2',
+                  ),
+                  onSubmitted: (text) => widget.busk.setBiases(
+                    b.copyWith(
+                      brandColours: [
+                        for (final m in RegExp(
+                          r'#?([0-9a-fA-F]{6})',
+                        ).allMatches(text))
+                          Rgb.hex(m[1]!),
+                      ],
+                    ),
+                  ),
                 ),
               ),
+            SizedBox(
+              width: 360,
+              child: TextField(
+                key: const Key('bias-note'),
+                controller: _note,
+                decoration: const InputDecoration(
+                  isDense: true,
+                  hintText: 'Note for Claude, e.g. "first dance: soft pinks"',
+                ),
+                onSubmitted: (text) =>
+                    widget.busk.setBiases(b.copyWith(note: text.trim())),
+              ),
             ),
-          TextField(
-            controller: _note,
-            decoration: const InputDecoration(
-              labelText: 'Note for Claude',
-              helperText: 'e.g. "first dance: slow and romantic, soft pinks"',
-            ),
-            onSubmitted: (text) =>
-                widget.busk.setBiases(b.copyWith(note: text.trim())),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Biases are saved and used for the next design; press Redesign to apply them to this song.',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-        ],
-      ),
+          ],
+        ),
+      ],
     );
   }
 }
